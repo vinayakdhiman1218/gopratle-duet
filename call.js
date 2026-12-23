@@ -10,23 +10,38 @@ export async function post(path, body) {
   if (!r.ok) throw Error(data.error);
   return data;
 }
-export function connect(auth, stream, remote, update, append, close) {
+export function connect(auth, stream, update, append, close) {
   const s = io({ auth, transports: ["websocket"] });
-  let pc, config, epoch, retry, queue;
+  let config;
+  const links = new Map();
+  function show() {
+    const tiles = [...links.values()].map((x) => x.tile);
+    const status = !tiles.length
+      ? "Waiting for others"
+      : tiles.every((t) => t.connected)
+        ? "Connected"
+        : "Connecting…";
+    update({
+      tiles,
+      status,
+      peer: config.group ? tiles.length + 1 + " / 4" : tiles[0]?.name,
+    });
+  }
+  function drop(role) {
+    links.get(role)?.stop();
+    links.delete(role);
+  }
   function reset() {
-    clearTimeout(retry);
-    pc?.close();
-    pc = null;
-    remote.srcObject = null;
+    for (const role of links.keys()) drop(role);
   }
-  function recover() {
-    update({ status: "Media interrupted · retrying" });
-    clearTimeout(retry);
-    retry = setTimeout(() => s.connected && s.emit("retry"), 4000);
-  }
+  s.on("gone", (role) => {
+    drop(role);
+    show();
+  });
   s.on("ready", (info) => {
     config = info;
-    update({ role: info.role, online: true, error: "" });
+    update({ role: info.role, group: info.group, online: true, error: "" });
+    show();
     post("history", auth)
       .then(append)
       .catch(() =>
@@ -38,7 +53,7 @@ export function connect(auth, stream, remote, update, append, close) {
   s.on("notice", (error) => update({ error }));
   s.on("disconnect", (reason) => {
     reset();
-    update({ online: false, status: "Reconnecting…", peer: "" });
+    update({ tiles: [], online: false, status: "Reconnecting…", peer: "" });
     if (reason === "io server disconnect")
       update({ error: "Disconnected. Reload to rejoin." });
   });
@@ -51,92 +66,111 @@ export function connect(auth, stream, remote, update, append, close) {
       }, 3000);
   });
   let disposed = false;
-  s.on("peer", async (data) => {
-    reset();
-    epoch = data.epoch;
-    update({
-      peer: data.name,
-      status: data.name ? "Connecting…" : "Waiting for your guest",
-    });
-    if (!data.name) return;
-    if (!window.RTCPeerConnection)
-      return update({ status: "Chat only · WebRTC unavailable" });
-    try {
-      const current = (pc = new RTCPeerConnection({
-        iceServers: config.iceServers,
-      }));
-      queue = [];
-      for (const kind of ["audio", "video"]) {
-        const track = stream.getTracks().find((t) => t.kind === kind);
-        if (config.role === "guest") {
-          if (track) current.addTrack(track, stream);
-          continue;
+  s.on("peer", (data) => {
+    drop(data.role);
+    const link = makeLink(data);
+    links.set(data.role, link);
+    show();
+    link.start();
+  });
+  s.on("signal", (data) => links.get(data.from)?.signal(data));
+  function makeLink({ role, name, epoch, offer }) {
+    let pc, retry, queue;
+    const tile = { role, name, stream: new MediaStream(), connected: false };
+    function stop() {
+      clearTimeout(retry);
+      pc?.close();
+      pc = null;
+    }
+    function recover() {
+      if (!pc) return;
+      tile.connected = false;
+      show();
+      clearTimeout(retry);
+      retry = setTimeout(() => s.connected && s.emit("retry", role), 4000);
+    }
+    async function start() {
+      if (!window.RTCPeerConnection)
+        return update({ status: "Chat only · WebRTC unavailable" });
+      try {
+        const current = (pc = new RTCPeerConnection({
+          iceServers: config.iceServers,
+        }));
+        queue = [];
+        for (const kind of ["audio", "video"]) {
+          const track = stream.getTracks().find((t) => t.kind === kind);
+          if (!offer) {
+            if (track) current.addTrack(track, stream);
+            continue;
+          }
+          current.addTransceiver(track || kind, {
+            direction: track ? "sendrecv" : "recvonly",
+            streams: [stream],
+          });
         }
-        current.addTransceiver(track || kind, {
-          direction: track ? "sendrecv" : "recvonly",
-          streams: [stream],
-        });
+        const inbound = tile.stream;
+        current.ontrack = (e) => {
+          if (pc === current) {
+            inbound.addTrack(e.track);
+            show();
+          }
+        };
+        current.onicecandidate = (e) => {
+          if (pc === current && e.candidate)
+            s.emit("signal", { to: role, epoch, candidate: e.candidate });
+        };
+        current.onconnectionstatechange = () => {
+          if (pc !== current) return;
+          if (current.connectionState === "connected") {
+            clearTimeout(retry);
+            tile.connected = true;
+            show();
+          }
+          if (["failed", "disconnected"].includes(current.connectionState))
+            recover();
+        };
+        retry = setTimeout(recover, 18000);
+        if (offer) {
+          await current.setLocalDescription(await current.createOffer());
+          if (pc === current)
+            s.emit("signal", {
+              to: role,
+              epoch,
+              description: current.localDescription,
+            });
+        }
+      } catch {
+        recover();
       }
-      const inbound = new MediaStream();
-      remote.srcObject = inbound;
-      current.ontrack = (e) => {
-        if (pc === current) {
-          inbound.addTrack(e.track);
-          remote
-            .play()
-            .catch(() =>
-              update({ error: "Tap the guest video to play audio." }),
-            );
+    }
+    async function signal(data) {
+      const current = pc;
+      if (!current || epoch !== data.epoch) return;
+      try {
+        if (data.candidate) {
+          if (!current.remoteDescription) queue.push(data.candidate);
+          else await current.addIceCandidate(data.candidate);
+          return;
         }
-      };
-      current.onicecandidate = (e) => {
-        if (pc === current && e.candidate)
-          s.emit("signal", { epoch, candidate: e.candidate });
-      };
-      current.onconnectionstatechange = () => {
+        if (data.description?.type !== (offer ? "answer" : "offer")) return;
+        await current.setRemoteDescription(data.description);
         if (pc !== current) return;
-        if (current.connectionState === "connected") {
-          clearTimeout(retry);
-          update({ status: "Connected" });
+        for (const c of queue.splice(0)) await current.addIceCandidate(c);
+        if (!offer) {
+          await current.setLocalDescription(await current.createAnswer());
+          if (pc === current)
+            s.emit("signal", {
+              to: role,
+              epoch,
+              description: current.localDescription,
+            });
         }
-        if (["failed", "disconnected"].includes(current.connectionState))
-          recover();
-      };
-      retry = setTimeout(recover, 18000);
-      if (config.role === "host") {
-        await current.setLocalDescription(await current.createOffer());
-        if (pc === current)
-          s.emit("signal", { epoch, description: current.localDescription });
+      } catch {
+        if (pc === current) recover();
       }
-    } catch {
-      recover();
     }
-  });
-  s.on("signal", async (data) => {
-    const current = pc;
-    if (!current || epoch !== data.epoch) return;
-    try {
-      if (data.candidate) {
-        if (!current.remoteDescription) queue.push(data.candidate);
-        else await current.addIceCandidate(data.candidate);
-        return;
-      }
-      if (
-        data.description?.type !== (config.role === "host" ? "answer" : "offer")
-      )
-        return;
-      await current.setRemoteDescription(data.description);
-      if (pc !== current) return;
-      for (const c of queue.splice(0)) await current.addIceCandidate(c);
-      if (config.role === "guest") {
-        await current.setLocalDescription(await current.createAnswer());
-        if (pc === current)
-          s.emit("signal", { epoch, description: current.localDescription });
-      }
-    } catch {
-      if (pc === current) recover();
-    }
-  });
+    return { start, signal, stop, tile };
+  }
   return {
     socket: s,
     stop() {

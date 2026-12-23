@@ -45,7 +45,6 @@ function App() {
     warning,
   } = state;
   const local = useRef(),
-    remote = useRef(),
     session = useRef(),
     history = useRef(),
     media = useRef();
@@ -71,7 +70,7 @@ function App() {
     session.current = connect(
       auth,
       media.current,
-      remote.current,
+
       update,
       (rows) =>
         set((old) => {
@@ -95,7 +94,11 @@ function App() {
       let data = invite && sessionStorage.getItem(invite);
       const credentials = data
         ? { invite, key: data }
-        : await post("rooms", { name, invite: invite || undefined });
+        : await post("rooms", {
+            group: state.group,
+            name,
+            invite: invite || undefined,
+          });
       sessionStorage.setItem(credentials.invite, credentials.key);
       window.history.replaceState(null, "", "#" + credentials.invite);
       const stream = (media.current = new MediaStream()),
@@ -234,12 +237,12 @@ function App() {
             Choose video, audio or chat. Allow only the devices you want to use.
           </li>
           <li>
-            Copy the invite and send it privately. The first person to join
-            claims the second seat.
+            Copy the invite and send it privately. Private rooms seat two. Group
+            rooms seat four, including you.
           </li>
           <li>
             Refresh in the same tab to rejoin. Leave keeps your seat. The host
-            can end the room for both people.
+            can end the room for everyone.
           </li>
         </ol>
         <p>Rooms expire after 24 hours. There’s no call recording.</p>
@@ -249,7 +252,12 @@ function App() {
         <main>
           <div className="intro">
             <div className="kicker">
-              <span /> One-to-one calls
+              <span />{" "}
+              {invite
+                ? "Duet calls"
+                : state.group
+                  ? "Group calls"
+                  : "One-to-one calls"}
             </div>
             <h1>
               {done ||
@@ -267,7 +275,9 @@ function App() {
                 ? "Thanks for stopping by."
                 : invite
                   ? "Choose how you’d like to join."
-                  : "One link. Two people. No sign-up."}
+                  : state.group
+                    ? "One link. Up to four people."
+                    : "One link. Two people. No sign-up."}
             </p>
           </div>
           <section>
@@ -286,6 +296,16 @@ function App() {
                 </h2>
                 {error && <p role="alert">{error}</p>}
                 <form onSubmit={enter}>
+                  {!invite && (
+                    <label className="groupOption">
+                      <input
+                        type="checkbox"
+                        checked={!!state.group}
+                        onChange={(e) => update({ group: e.target.checked })}
+                      />
+                      Group call · up to 4
+                    </label>
+                  )}
                   {!resume && (
                     <label>
                       Your name
@@ -349,15 +369,29 @@ function App() {
       ) : (
         <article>
           <div>
-            <div className="stage">
-              <video
-                aria-label="Guest"
-                ref={remote}
-                autoPlay
-                playsInline
-                onClick={() => remote.current.play().catch(() => {})}
-              />
-              {!peer && (
+            <div
+              className={
+                state.group && state.tiles?.length ? "stage gridCall" : "stage"
+              }
+            >
+              {state.tiles?.map((t) => (
+                <div className="participant" key={t.role}>
+                  <video
+                    aria-label={t.name}
+                    ref={(el) => {
+                      if (el && el.srcObject !== t.stream)
+                        el.srcObject = t.stream;
+                      if (el && t.stream.getTracks().length && el.paused)
+                        el.play().catch(() => {});
+                    }}
+                    autoPlay
+                    playsInline
+                    onClick={(e) => e.currentTarget.play().catch(() => {})}
+                  />
+                  <span>{t.name}</span>
+                </div>
+              ))}
+              {!state.tiles?.length && (
                 <div className="waiting">
                   <AudioLines />
                   <h2>Room ready</h2>
@@ -396,7 +430,7 @@ function App() {
                   className="end"
                   disabled={!online}
                   onClick={() => {
-                    if (confirm("End this meeting for both people?"))
+                    if (confirm("End this meeting for everyone?"))
                       session.current.socket.emit("end");
                   }}
                 >

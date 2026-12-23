@@ -67,6 +67,7 @@ try {
   });
   const page = async () => {
     const p = await browser.newPage();
+    await p.context().grantPermissions(["camera", "microphone"]);
     p.setDefaultTimeout(35000);
     p.on("pageerror", (e) => console.log(e.message));
     return p;
@@ -176,6 +177,50 @@ try {
   await enter(c, url, "Denied");
   await c.getByText(/Check permissions/).waitFor();
   console.log("PASS permission denial");
+  const members = await Promise.all([page(), page(), page(), page()]);
+  const [host, second, third, fourth] = members;
+  await host.goto(url);
+  await host.getByLabel("Group call", { exact: false }).check();
+  await host.getByLabel("Your name").fill("Sam");
+  await click(host, "Create room");
+  await host.getByText("Copy invite").waitFor();
+  const groupLink = host.url();
+  await Promise.all(
+    members
+      .slice(1)
+      .map((p, i) => enter(p, groupLink, ["Mia", "Leo", "Zoe"][i])),
+  );
+  const mesh = (p, count) =>
+    p.waitForFunction((n) => {
+      const videos = [...document.querySelectorAll(".participant video")];
+      return (
+        videos.length === n &&
+        videos.every(
+          (v) => v.videoWidth > 0 && v.srcObject.getAudioTracks().length === 1,
+        )
+      );
+    }, count);
+  await Promise.all(members.map((p) => mesh(p, 3)));
+  assert.equal(
+    (await request({ invite: groupLink.split("#")[1], name: "Extra" })).status,
+    409,
+  );
+  await third.getByLabel("Message", { exact: true }).fill("Hi everyone!");
+  await click(third, "Send");
+  await Promise.all(members.map((p) => p.getByText("Hi everyone!").waitFor()));
+  await click(second, "Leave");
+  await mesh(fourth, 2);
+  await second.reload();
+  await click(second, "Rejoin room");
+  await Promise.all(members.map((p) => mesh(p, 3)));
+  host.on("dialog", (d) => d.accept());
+  await click(host, "End for all");
+  await Promise.all(
+    members.slice(1).map((p) => p.getByText("Meeting ended.").waitFor()),
+  );
+  console.log(
+    "PASS four-way video and audio tracks, capacity, group chat, leave/rejoin and end",
+  );
 } finally {
   await browser?.close();
   server.kill();

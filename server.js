@@ -32,9 +32,7 @@ for (const c of [rooms, messages])
 await messages.createIndex({ room: 1, _id: -1 });
 const app = express(),
   server = createServer(app);
-const origin = local
-  ? "http://localhost:" + (env.PORT || 3000)
-  : publicOrigin;
+const origin = local ? "http://localhost:" + (env.PORT || 3000) : publicOrigin;
 const io = new Server(server, {
   maxHttpBufferSize: 32768,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
@@ -79,7 +77,7 @@ const active = (id) => ({
 });
 const fail = (res, error, status = 400) => res.status(status).json({ error });
 app.post("/api/rooms", async (req, res) => {
-  const { invite, name } = req.body || {};
+  const { invite, name, group } = req.body || {};
   if (typeof name !== "string" || !name.trim() || name.length > 32)
     return fail(res, "Enter a name up to 32 characters.");
   const key = token(),
@@ -89,6 +87,7 @@ app.post("/api/rooms", async (req, res) => {
     await rooms.insertOne({
       _id: hash(link),
       host: person,
+      group: group === true,
       ended: false,
       expires: new Date(Date.now() + 86400000),
     });
@@ -96,15 +95,24 @@ app.post("/api/rooms", async (req, res) => {
   }
   if (!valid(invite)) return fail(res, "Invalid invite.");
   const id = hash(invite);
-  const result = await rooms.updateOne(
-    { ...active(id), guest: { $exists: false } },
-    { $set: { guest: person } },
-  );
+  // Claim each seat atomically. A join request cannot enlarge the room.
+  let result;
+  for (const role of ["guest", "guest2", "guest3"]) {
+    result = await rooms.updateOne(
+      {
+        ...active(id),
+        ...(role === "guest" ? {} : { group: true }),
+        [role]: { $exists: false },
+      },
+      { $set: { [role]: person } },
+    );
+    if (result.matchedCount) break;
+  }
   if (!result.matchedCount)
     return fail(
       res,
       (await rooms.findOne(active(id)))
-        ? "Room full. Both seats are taken."
+        ? "Room full. All seats are taken."
         : "Meeting ended or invite invalid.",
       409,
     );
@@ -113,7 +121,9 @@ app.post("/api/rooms", async (req, res) => {
 async function authenticate({ invite, key } = {}) {
   if (!valid(invite) || !valid(key)) return;
   const room = await rooms.findOne(active(hash(invite)));
-  const role = ["host", "guest"].find((r) => room?.[r]?.digest === hash(key));
+  const role = ["host", "guest", "guest2", "guest3"].find(
+    (r) => room?.[r]?.digest === hash(key),
+  );
   if (role) return { room, role };
 }
 app.post("/api/history", async (req, res) => {
@@ -147,13 +157,20 @@ io.use(async (s, next) => {
   }
 });
 const peers = new Map();
-function pair(id) {
-  const sockets = [...peers.get(id).values()];
+function pair(a, b) {
   const epoch = token();
-  for (const s of sockets) {
-    s.data.epoch = epoch;
-    const other = sockets.find((o) => o !== s);
-    s.emit("peer", { epoch, name: other?.data.room[other.data.role].name });
+  for (const [s, other] of [
+    [a, b],
+    [b, a],
+  ]) {
+    const role = other.data.role;
+    s.data.links.set(role, epoch);
+    s.emit("peer", {
+      role,
+      epoch,
+      name: other.data.room[role].name,
+      offer: s === a,
+    });
   }
 }
 io.on("connection", (s) => {
@@ -177,8 +194,9 @@ io.on("connection", (s) => {
         .digest("base64"),
     });
   }
-  s.emit("ready", { role, iceServers });
-  pair(id);
+  s.data.links = new Map();
+  s.emit("ready", { role, iceServers, group: !!room.group });
+  for (const other of seats.values()) if (other !== s) pair(other, s);
   const timer = setTimeout(() => {
     s.emit("closed", "Meeting expired.");
     s.disconnect();
@@ -187,11 +205,15 @@ io.on("connection", (s) => {
     clearTimeout(timer);
     seats.delete(role);
     if (!seats.size) peers.delete(id);
-    else pair(id);
+    else
+      for (const other of seats.values()) {
+        other.data.links.delete(role);
+        other.emit("gone", role);
+      }
   });
   let count = 0,
-    start = Date.now(),
-    last = 0;
+    start = Date.now();
+  const lastRetry = new Map();
   s.use((packet, next) => {
     if (Date.now() - start > 10000) {
       count = 0;
@@ -201,12 +223,15 @@ io.on("connection", (s) => {
     next();
   });
   s.on("signal", (data) => {
-    if (data?.epoch === s.data.epoch) s.to(id).emit("signal", data);
+    if (data?.epoch && s.data.links.get(data.to) === data.epoch)
+      seats.get(data.to)?.emit("signal", { ...data, from: role });
   });
-  s.on("retry", () => {
-    if (Date.now() - last > 3000) {
-      last = Date.now();
-      pair(id);
+  s.on("retry", (target) => {
+    for (const [seat, other] of seats) {
+      if (other === s || (target && target !== seat)) continue;
+      if (Date.now() - (lastRetry.get(seat) || 0) < 3000) continue;
+      lastRetry.set(seat, Date.now());
+      pair(other, s);
     }
   });
   let sent = 0;

@@ -1,10 +1,14 @@
 # Duet
 
-One invitation, two seats, video or audio and a persistent room chat. Built with Codex assistance for the GoPratle take-home.
+One link for a private call or a group of up to four, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
 
-[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Download the local walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
+[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [44-second quick tour](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Full one-to-one walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
 
-![Duet room setup with a lake background](docs/lobby.jpg)
+Select **Group call** before creating a room to invite up to three guests. Leave it unchecked for the original two-person flow. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
+
+![Four-way test call with stock camera inputs](docs/group.jpg)
+
+The music-only trailer and quick tour use local app screenshots with stock test inputs from Unsplash ([1](https://images.unsplash.com/photo-1500648767791-00dcc994a43e), [2](https://images.unsplash.com/photo-1534528741775-53994a69daeb), [3](https://images.unsplash.com/photo-1506794778202-cad84cf45f1d), [4](https://images.unsplash.com/photo-1531123897727-8f129e1688ce)). The longer walkthrough covers the original private mode before the group option was added.
 
 ![Duet call with two test camera feeds](docs/call.jpg)
 
@@ -32,7 +36,7 @@ npm test
 
 The test harness accepts CHROMIUM_PATH for a custom Chromium executable. Only for isolated test browsers where multicast DNS is unavailable, DUET_LOCAL_ICE=1 allows local ICE candidates. These flags do not apply to the app.
 
-Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, reject a third attendee, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices.
+Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, reject a third attendee, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices. Group coverage verifies all twelve incoming streams in four independent contexts, rejects a fifth seat, tests group chat and checks rejoin and host termination.
 
 For a manual smoke test use two different browser profiles or devices with headphones. Create a video room, copy the link and join in the second profile. Verify speech and motion both ways. Mute and disable camera, then restore each. Send chat both ways. Try a third profile. Reload the guest in the same tab and rejoin. Briefly drop Wi-Fi, reconnect and verify video returns. Leave as guest, rejoin, then end as host and try the old link. Repeat with Audio, Chat and denied permissions. For public release repeat across Wi-Fi and cellular, including a relay-only test with a configured TURN service. Local tests cannot establish public reachability or audible quality.
 
@@ -45,22 +49,22 @@ For a manual smoke test use two different browser profiles or devices with headp
 
 ## Design and API
 
-React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media over WebRTC. The signaling process routes offers, answers and candidates only within an authenticated meeting. The host offers, the guest answers. Each pairing has a fresh epoch to reject stale signals. Disconnect resets the peer connection. Socket.IO reconnects and reauthenticates. Manual retry requests fresh negotiation.
+React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media over WebRTC. The signaling process routes offers, answers and candidates only within an authenticated meeting. Existing users offer to each newcomer. Each pair gets a dedicated connection and targeted signals. Four users form six WebRTC connections, with three outbound streams per browser. For larger rooms move media routing to an SFU. Each pairing has a fresh epoch to reject stale signals. Disconnect resets the peer connection. Socket.IO reconnects and reauthenticates. Manual retry requests fresh negotiation.
 
 | JSON POST | Request | Result |
 | --- | --- | --- |
-| /api/rooms | name | 201 with invite and host key |
+| /api/rooms | name, optional group boolean | 201 with invite and host key |
 | /api/rooms | name, invite | 200 with invite and guest key, 409 for full or inactive |
 | /api/history | invite, key | last 100 messages oldest first, 403 without membership |
 
 Socket auth uses invite and key. ready supplies role and ICE configuration. peer starts pairing. signal relays negotiation. retry requests a new epoch. chat is acknowledged after insert and delivered as message. end is restricted to the host. closed terminates the UI.
 
-Meeting documents use the invitation digest as ID, embed host and optional guest (name, key digest, join time), ended and expires. A single conditional update claims the guest seat. Messages reference the meeting digest and store sender role, display name, text, time and expiry. Access expires 24 hours after creation. Mongo TTL cleanup is asynchronous. Ending immediately blocks subsequent access. Chat is server-readable and not end-to-end encrypted. Treat links as private. Direct peers can learn each other's network addresses. Browser permission and a secure context are needed for capture.
+Meeting documents use the invitation digest as ID, embed a group flag, host and up to three guests (name, key digest, join time), ended and expires. A single conditional update claims each available seat. Messages reference the meeting digest and store sender role, display name, text, time and expiry. Access expires 24 hours after creation. Mongo TTL cleanup is asynchronous. Ending immediately blocks subsequent access. Chat is server-readable and not end-to-end encrypted. Treat links as private. Direct peers can learn each other's network addresses. Browser permission and a secure context are needed for capture.
 
 Seats stay reserved after leave. Reload the same tab to rejoin. Losing tab storage loses the seat, so create a fresh meeting if needed. No accounts, identity verification, recording, AI or content monitoring. HTTP rate limits and socket event caps are local to one process. Production hardening should add edge connection throttling, shared presence, atomic session ownership and a shared Socket.IO adapter before adding replicas.
 
 ## Optional extensions
 
-- Require explicit, revocable agreement from both peers before routing media to a transcription service. Queue transcripts and summaries by meeting, restrict access and give users deletion controls.
+- Require explicit, revocable agreement from all participants before routing media to a transcription service. Queue transcripts and summaries by meeting, restrict access and give users deletion controls.
 - Keep opt-in recordings encrypted in private object storage with short-lived signed reads, lifecycle expiry, deletion verification and alerts on failed cleanup. Apply retention to derivatives and backups.
 - Start with disclosed, opt-in on-device contact-pattern warnings before sending. Explain the match, allow corrections and avoid storing matched text or scanning private calls. Review false positives before any enforcement.
