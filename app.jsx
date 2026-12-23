@@ -6,7 +6,6 @@ import {
   ShieldCheck,
   X,
   UserRound,
-  Images,
   Mic,
   MicOff,
   Video,
@@ -22,6 +21,7 @@ import { connect, post } from "./call";
 // Pasting a room link into an open lobby changes only the fragment.
 window.addEventListener("hashchange", () => location.reload());
 const invite = location.hash.slice(1);
+const scenes = ["lake", "dusk", "coast"];
 function App() {
   const [state, set] = useState({
     status: "Connecting…",
@@ -170,9 +170,22 @@ function App() {
     });
   }
   const help = useRef(null);
-  const [scene, choose] = useState(
-    () => localStorage.getItem("duet-scene") || "lake",
+  const [scene, choose] = useState(() =>
+    Math.floor(Math.random() * scenes.length),
   );
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (!document.hidden) {
+        // A non-zero offset keeps successive wallpapers distinct.
+        choose(
+          (current) =>
+            (current + 1 + Math.floor(Math.random() * (scenes.length - 1))) %
+            scenes.length,
+        );
+      }
+    }, 18000);
+    return () => clearInterval(timer);
+  }, []);
   const [seconds, tick] = useState(0);
   useEffect(() => {
     if (!auth || status !== "Connected") {
@@ -189,7 +202,13 @@ function App() {
   const resume = invite && sessionStorage.getItem(invite);
   return (
     <>
-      <div className={"wall " + scene} aria-hidden="true" />
+      {scenes.map((name, index) => (
+        <div
+          key={name}
+          className={"wall " + name + (scene === index ? " visible" : "")}
+          aria-hidden="true"
+        />
+      ))}
       <header>
         <strong>
           <AudioLines /> Duet
@@ -326,28 +345,6 @@ function App() {
               </>
             )}
           </section>
-          <footer>
-            <div className="scenes" role="group" aria-label="Wallpaper">
-              <Images />
-              {Object.entries({
-                lake: "Lake",
-                coast: "Sunset",
-                dusk: "Mountains",
-              }).map(([id, label]) => (
-                <button
-                  key={id}
-                  aria-label={label}
-                  title={label}
-                  aria-pressed={id === scene}
-                  className={id}
-                  onClick={() => {
-                    choose(id);
-                    localStorage.setItem("duet-scene", id);
-                  }}
-                />
-              ))}
-            </div>
-          </footer>
         </main>
       ) : (
         <article>

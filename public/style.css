@@ -27,7 +27,11 @@ body {
   z-index: -2;
   background-size: cover;
   background-position: center;
-  transition: background-image 0.5s;
+  opacity: 0;
+  transition: opacity 1.8s ease;
+}
+.wall.visible {
+  opacity: 1;
 }
 .lake {
   background-image: url(/lake.jpg);
@@ -55,8 +59,6 @@ header,
 strong,
 button,
 .primary,
-footer,
-.scenes,
 .modes,
 .name,
 .privacy,
@@ -133,7 +135,6 @@ header button,
 strong svg,
 section,
 nav,
-.scenes,
 b,
 aside,
 dialog {
@@ -148,9 +149,9 @@ main {
   display: grid;
   align-items: center;
   grid-template-columns: 1fr minmax(390px, 440px);
-  grid-template-rows: 1fr 94px;
+  grid-template-rows: 1fr;
   gap: 20px;
-  padding: 18px 4vw 0;
+  padding: 18px 4vw 100px;
 }
 .intro {
   text-shadow: 0 2px 26px #09172942;
@@ -275,28 +276,6 @@ nav button[aria-pressed="true"] {
 }
 .primary:hover {
   background: #d9efff;
-}
-footer {
-  grid-column: 1/-1;
-}
-.scenes {
-  border-radius: 36px;
-  padding: 6px 9px 6px 16px;
-  gap: 8px;
-}
-.scenes svg {
-  margin-right: 6px;
-}
-.scenes button {
-  width: 44px;
-  min-height: 44px;
-  background-size: cover;
-  background-position: center;
-  border: 2px solid transparent;
-  background-clip: padding-box;
-}
-.scenes button[aria-pressed="true"] {
-  border-color: white;
 }
 dialog {
   color: white;
@@ -543,8 +522,7 @@ aside p {
   nav,
   dialog,
   header button,
-  b,
-  .scenes {
+  b {
     background: #1b2b3c;
   }
 }

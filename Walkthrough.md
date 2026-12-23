@@ -4,11 +4,11 @@ Recorded locally in Chromium with stock camera inputs and synthetic English narr
 
 ## 00:00 · A call in two browsers
 
-Imagine you’ve got five minutes before your next meeting. You want to talk to one person, and you really don’t want to ask them to install anything. That’s the idea behind Duet. Let’s walk through a call, break the connection, and see what comes back. This is the local build, developed with Codex assistance. The narration is synthetic, and two separate browsers are using stock footage as their cameras.
+Imagine you’ve got five minutes before your next meeting. You want to talk to one person, and you really don’t want to ask them to install anything. That’s the idea behind Duet. Let’s walk through a call, break the connection, and see what comes back. This demo runs locally. The narration is synthetic, and two separate browsers are using stock footage as their cameras.
 
 ## 00:25 · Choose your devices
 
-On the first screen, Alex can pick a background. That choice stays in this browser. The important choice is right here, just below the name. Watch what happens when I select audio. Only the microphone is requested. Chat skips both devices. And if the camera is blocked, the call can still continue with whatever the browser allows. Let’s go with video.
+Every time you open Duet, you’ll see a randomly chosen scene. It fades into another one automatically. The choice you make here is how to join. Watch what happens when I select audio. Only the microphone is requested. Chat skips both devices. And if the camera is blocked, the call can still continue with whatever the browser allows. Let’s go with video.
 
 ## 00:49 · Create a room
 

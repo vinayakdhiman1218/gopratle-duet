@@ -95,16 +95,20 @@ try {
   await click(c, "How it works");
   await c.getByRole("dialog").waitFor();
   await click(c, "Close");
-  await click(c, "Sunset");
-  await c.reload();
-  await c.locator(".wall.coast").waitFor();
+  assert.equal(await c.getByRole("group", { name: "Wallpaper" }).count(), 0);
+  const first = await c.locator(".wall.visible").getAttribute("class");
+  await c.waitForFunction(
+    (before) => document.querySelector(".wall.visible")?.className !== before,
+    first,
+  );
+  assert.equal(await c.locator(".wall.visible").count(), 1);
   assert(await c.evaluate(() => document.body.scrollWidth <= innerWidth));
   await click(c, "Audio");
   await c.getByText(/Microphone only/).waitFor();
   await click(c, "Chat");
   await c.getByText(/No device access/).waitFor();
   console.log(
-    "PASS mobile layout, guide, background persistence and device choices",
+    "PASS mobile layout, guide, automatic wallpaper rotation and device choices",
   );
   await enter(a, url, "Alex");
   await a.getByText("Copy invite").waitFor();

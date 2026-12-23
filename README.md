@@ -2,7 +2,7 @@
 
 One invitation, two seats, video or audio and a persistent room chat. Built with Codex assistance for the GoPratle take-home.
 
-[Download the local walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
+[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Download the local walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
 
 ![Duet room setup with a lake background](docs/lobby.jpg)
 
@@ -10,7 +10,7 @@ One invitation, two seats, video or audio and a persistent room chat. Built with
 
 The edited screen recording uses two Chromium sessions and synthetic English narration. The [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/) clips are stock camera inputs from Pexels. The people shown are not participants or endorsers. The app does not record calls.
 
-The glass controls float over a choice of three local wallpapers. Only the wallpaper preference is saved in local storage. Photos from Unsplash — [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b).
+Duet starts with a random local wallpaper and switches to a different scene every 18 seconds while visible. Reduced motion skips the crossfade. Photos from Unsplash — [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b).
 
 ## Run locally
 
