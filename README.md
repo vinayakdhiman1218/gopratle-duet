@@ -2,9 +2,15 @@
 
 One invitation, two seats, video or audio and a persistent room chat. Built with Codex assistance for the GoPratle take-home.
 
-[Download the 5m16s local walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
+[Download the local walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
 
-The walkthrough uses synthetic narration, a slowed browser capture and stills from a local Chromium run with fake media devices. No real participant calls are recorded.
+![Duet room setup with a lake background](docs/lobby.jpg)
+
+![Duet call with two test camera feeds](docs/call.jpg)
+
+The edited screen recording uses two Chromium sessions and synthetic English narration. The [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/) clips are stock camera inputs from Pexels. The people shown are not participants or endorsers. The app does not record calls.
+
+The glass controls float over a choice of three local wallpapers. Only the wallpaper preference is saved in local storage. Photos from Unsplash — [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b).
 
 ## Run locally
 
@@ -23,6 +29,8 @@ Open http://localhost:3000. First launch downloads a real MongoDB binary via mon
 npx playwright install chromium --only-shell
 npm test
 ```
+
+The test harness accepts CHROMIUM_PATH for a custom Chromium executable. Only for isolated test browsers where multicast DNS is unavailable, DUET_LOCAL_ICE=1 allows local ICE candidates. These flags do not apply to the app.
 
 Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, reject a third attendee, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices.
 

@@ -1,6 +1,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  MessageCircle,
+  CircleHelp,
+  ShieldCheck,
+  X,
+  UserRound,
+  Images,
   Mic,
   MicOff,
   Video,
@@ -13,6 +19,8 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { connect, post } from "./call";
+// Pasting a room link into an open lobby changes only the fragment.
+window.addEventListener("hashchange", () => location.reload());
 const invite = location.hash.slice(1);
 function App() {
   const [state, set] = useState({
@@ -161,12 +169,30 @@ function App() {
       update({ error: "" });
     });
   }
+  const help = useRef(null);
+  const [scene, choose] = useState(
+    () => localStorage.getItem("duet-scene") || "lake",
+  );
+  const [seconds, tick] = useState(0);
+  useEffect(() => {
+    if (!auth || status !== "Connected") {
+      tick(0);
+      return;
+    }
+    const start = Date.now();
+    const timer = setInterval(
+      () => tick(Math.floor((Date.now() - start) / 1000)),
+      1000,
+    );
+    return () => clearInterval(timer);
+  }, [auth, status]);
   const resume = invite && sessionStorage.getItem(invite);
   return (
     <>
+      <div className={"wall " + scene} aria-hidden="true" />
       <header>
         <strong>
-          <AudioLines /> duet
+          <AudioLines /> Duet
         </strong>
         {auth ? (
           <button onClick={copy}>
@@ -174,70 +200,154 @@ function App() {
             {state.copied ? "Copied!" : "Copy invite"}
           </button>
         ) : (
-          <small>ONE-TO-ONE CALLS</small>
+          <button onClick={() => help.current.showModal()}>
+            <CircleHelp /> How it works
+          </button>
         )}
       </header>
-      {error && <p role="alert">{error}</p>}
+      <dialog ref={help} aria-labelledby="guide">
+        <button aria-label="Close" onClick={() => help.current.close()}>
+          <X />
+        </button>
+        <h2 id="guide">How it works</h2>
+        <ol>
+          <li>
+            Choose video, audio or chat. Allow only the devices you want to use.
+          </li>
+          <li>
+            Copy the invite and send it privately. The first person to join
+            claims the second seat.
+          </li>
+          <li>
+            Refresh in the same tab to rejoin. Leave keeps your seat. The host
+            can end the room for both people.
+          </li>
+        </ol>
+        <p>Rooms expire after 24 hours. There’s no call recording.</p>
+      </dialog>
+      {auth && error && <p role="alert">{error}</p>}
       {!auth ? (
         <main>
-          <section>
-            <small>DUET &nbsp; / &nbsp; 01 + 01</small>
+          <div className="intro">
+            <div className="kicker">
+              <span /> One-to-one calls
+            </div>
             <h1>
-              {done || (invite ? "Ready to join?" : "Just the two of you.")}
+              {done ||
+                (invite ? (
+                  "You’re invited."
+                ) : (
+                  <>
+                    A little <br />
+                    closer.
+                  </>
+                ))}
             </h1>
+            <p>
+              {done
+                ? "Thanks for stopping by."
+                : invite
+                  ? "Choose how you’d like to join."
+                  : "One link. Two people. No sign-up."}
+            </p>
+          </div>
+          <section>
             {done ? (
-              <a href="/">Start again →</a>
+              <a className="primary" href="/">
+                Start again <ArrowRight />
+              </a>
             ) : (
-              <form onSubmit={enter}>
-                {!resume && (
-                  <label>
-                    Your name
-                    <input
-                      required
-                      maxLength="32"
-                      placeholder="Enter display name"
-                      value={name}
-                      onChange={(e) => update({ name: e.target.value })}
-                    />
-                  </label>
-                )}
-                <div className="modes">
-                  {["Video", "Audio", "Chat"].map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      aria-pressed={mode === m}
-                      onClick={() => update({ mode: m })}
-                    >
-                      {m}
-                    </button>
-                  ))}
+              <>
+                <h2>
+                  {resume
+                    ? "Welcome back"
+                    : invite
+                      ? "Join a room"
+                      : "Start a call"}
+                </h2>
+                {error && <p role="alert">{error}</p>}
+                <form onSubmit={enter}>
+                  {!resume && (
+                    <label>
+                      Your name
+                      <div className="name">
+                        <UserRound />
+                        <input
+                          required
+                          maxLength="32"
+                          placeholder="Enter your name"
+                          value={name}
+                          onChange={(e) => update({ name: e.target.value })}
+                        />
+                      </div>
+                    </label>
+                  )}
+                  <div className="modes">
+                    {["Video", "Audio", "Chat"].map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        aria-pressed={mode === m}
+                        onClick={() => update({ mode: m })}
+                      >
+                        {m === "Video" ? (
+                          <Video />
+                        ) : m === "Audio" ? (
+                          <Mic />
+                        ) : (
+                          <MessageCircle />
+                        )}
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="hint">
+                    {mode === "Video"
+                      ? "Camera and microphone"
+                      : mode === "Audio"
+                        ? "Microphone only"
+                        : "No device access"}{" "}
+                    · No recording
+                  </p>
+                  <button className="primary" disabled={busy}>
+                    {busy
+                      ? "Joining…"
+                      : resume
+                        ? "Rejoin room"
+                        : invite
+                          ? "Join room"
+                          : "Create room"}{" "}
+                    <ArrowRight />
+                  </button>
+                </form>
+                <div className="privacy">
+                  <ShieldCheck /> Chat saved for up to 24 hours
                 </div>
-                <p>
-                  {mode === "Video"
-                    ? "Camera and microphone"
-                    : mode === "Audio"
-                      ? "Microphone only"
-                      : "No device access"}{" "}
-                  · Chat saved for up to 24 hours from creation. No recording.
-                </p>
-                <button className="primary" disabled={busy}>
-                  {busy
-                    ? "Joining…"
-                    : resume
-                      ? "Rejoin room"
-                      : invite
-                        ? "Join room"
-                        : "Create room"}{" "}
-                  <ArrowRight />
-                </button>
-              </form>
+              </>
             )}
           </section>
-          <div className="art" aria-hidden="true">
-            <i />
-            <i />
-          </div>
+          <footer>
+            <div className="scenes" role="group" aria-label="Wallpaper">
+              <Images />
+              {Object.entries({
+                lake: "Lake",
+                coast: "Sunset",
+                dusk: "Mountains",
+              }).map(([id, label]) => (
+                <button
+                  key={id}
+                  aria-label={label}
+                  title={label}
+                  aria-pressed={id === scene}
+                  className={id}
+                  onClick={() => {
+                    choose(id);
+                    localStorage.setItem("duet-scene", id);
+                  }}
+                />
+              ))}
+            </div>
+          </footer>
         </main>
       ) : (
         <article>
@@ -251,15 +361,22 @@ function App() {
                 onClick={() => remote.current.play().catch(() => {})}
               />
               {!peer && (
-                <h2>
-                  Share your invite
-                  <br />
-                  to get started.
-                </h2>
+                <div className="waiting">
+                  <AudioLines />
+                  <h2>Room ready</h2>
+                  <p>Share your invite to start the call.</p>
+                </div>
               )}
               <b role="status">
+                <span />
                 {peer && peer + " · "}
                 {status}
+                {status === "Connected" && (
+                  <time>
+                    {String(Math.floor(seconds / 60)).padStart(2, "0")}:
+                    {String(seconds % 60).padStart(2, "0")}
+                  </time>
+                )}
               </b>
               <video aria-label="You" ref={local} muted autoPlay playsInline />
             </div>
@@ -293,11 +410,16 @@ function App() {
             </nav>
           </div>
           <aside>
-            <h3>Room chat</h3>
+            <h3>
+              <MessageCircle /> Room chat
+            </h3>
             <div ref={history} role="log">
               {!messages.length && <p>Messages will appear here.</p>}
               {messages.map((m) => (
-                <div key={m._id}>
+                <div
+                  className={m.role === role ? "mine" : "theirs"}
+                  key={m._id}
+                >
                   <small>
                     {m.role === role ? "You" : m.name} ·{" "}
                     {new Date(m.at).toLocaleTimeString([], {

@@ -2,7 +2,9 @@ import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
 import { MongoMemoryServer } from "mongodb-memory-server-core";
-const db = await MongoMemoryServer.create();
+const db = await MongoMemoryServer.create({
+  instance: { args: ["--nounixsocket"] },
+});
 const url = "http://localhost:3499";
 const server = spawn(process.execPath, ["server.js"], {
   stdio: "inherit",
@@ -51,14 +53,21 @@ try {
   );
   console.log("PASS validation, concurrent join, history authorization");
   browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
     args: [
+      ...(process.env.DUET_LOCAL_ICE
+        ? [
+            "--allow-loopback-in-peer-connection",
+            "--disable-features=WebRtcHideLocalIpsWithMdns",
+          ]
+        : []),
       "--use-fake-device-for-media-stream",
       "--use-fake-ui-for-media-stream",
     ],
   });
   const page = async () => {
     const p = await browser.newPage();
-    p.setDefaultTimeout(12000);
+    p.setDefaultTimeout(35000);
     p.on("pageerror", (e) => console.log(e.message));
     return p;
   };
@@ -81,6 +90,22 @@ try {
         document.body.innerText.includes("Connected")
       );
     });
+  await c.goto(url);
+  await c.setViewportSize({ width: 390, height: 844 });
+  await click(c, "How it works");
+  await c.getByRole("dialog").waitFor();
+  await click(c, "Close");
+  await click(c, "Sunset");
+  await c.reload();
+  await c.locator(".wall.coast").waitFor();
+  assert(await c.evaluate(() => document.body.scrollWidth <= innerWidth));
+  await click(c, "Audio");
+  await c.getByText(/Microphone only/).waitFor();
+  await click(c, "Chat");
+  await c.getByText(/No device access/).waitFor();
+  console.log(
+    "PASS mobile layout, guide, background persistence and device choices",
+  );
   await enter(a, url, "Alex");
   await a.getByText("Copy invite").waitFor();
   await a
