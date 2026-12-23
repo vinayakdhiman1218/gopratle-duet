@@ -19,7 +19,8 @@ if (local) {
   });
   uri = mongo.getUri();
 }
-if (!uri || (!local && !env.PUBLIC_ORIGIN))
+const publicOrigin = env.PUBLIC_ORIGIN || env.RENDER_EXTERNAL_URL;
+if (!uri || (!local && !publicOrigin))
   throw Error("Configure MongoDB and PUBLIC_ORIGIN or use npm run local");
 const db = (
   await new MongoClient(uri, { serverSelectionTimeoutMS: 5000 }).connect()
@@ -33,7 +34,7 @@ const app = express(),
   server = createServer(app);
 const origin = local
   ? "http://localhost:" + (env.PORT || 3000)
-  : env.PUBLIC_ORIGIN;
+  : publicOrigin;
 const io = new Server(server, {
   maxHttpBufferSize: 32768,
   allowRequest: (req, cb) => cb(null, req.headers.origin === origin),

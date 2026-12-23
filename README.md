@@ -31,7 +31,7 @@ For a manual smoke test use two different browser profiles or devices with headp
 ## Deploy one Node web service
 
 1. Create a dedicated free Atlas deployment in a separate project. Grant a new database user readWrite only on gopratle_duet. Restrict Atlas network access to hosting egress ranges. Keep the SRV URI in the service secret store.
-2. Connect this repository to a free Render web service with WebSocket support. Use Node 24, build command `npm ci --include=dev && npm run build`, start command `npm start`, health path `/health`. Set MONGODB_URI and PUBLIC_ORIGIN (exact HTTPS origin without a trailing slash). The platform supplies PORT. Use a single instance behind HTTPS termination. The browser uses WSS on that origin. A sleeping instance can delay first load.
+2. Connect this repository to a free Render web service with WebSocket support. Use Node 24, build command `npm ci --include=dev && npm run build`, start command `npm start`, health path `/health`. Set MONGODB_URI as a secret. By default the server uses RENDER_EXTERNAL_URL. Set PUBLIC_ORIGIN for a custom domain (exact HTTPS origin without a trailing slash). The platform supplies PORT. Use a single instance behind HTTPS termination. The browser uses WSS on that origin. A sleeping instance can delay first load.
 3. For restrictive NATs configure TURN_URL and TURN_SECRET for a compatible TURN REST relay. The static secret stays on the server. Authenticated clients receive derived credentials expiring with the room. Without these settings only direct ICE with Google STUN is available. Check relay capacity and abuse controls before public use.
 4. Verify /health, then complete the smoke test above. Never commit .env or paste connection strings in issues.
 

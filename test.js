@@ -9,7 +9,8 @@ const server = spawn(process.execPath, ["server.js"], {
   env: {
     ...process.env,
     MONGODB_URI: db.getUri(),
-    PUBLIC_ORIGIN: url,
+    PUBLIC_ORIGIN: "",
+    RENDER_EXTERNAL_URL: url,
     PORT: "3499",
   },
 });
