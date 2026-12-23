@@ -11,7 +11,14 @@ export async function post(path, body) {
   return data;
 }
 export function connect(auth, stream, update, append, close) {
-  const s = io({ auth, transports: ["websocket"] });
+  const s = io({
+    auth: {
+      ...auth,
+      chatOnly: stream.getTracks().length === 0,
+      camera: stream.getVideoTracks().length > 0,
+    },
+    transports: ["websocket"],
+  });
   let config;
   const links = new Map();
   function show() {
@@ -24,7 +31,9 @@ export function connect(auth, stream, update, append, close) {
     update({
       tiles,
       status,
-      peer: config.group ? tiles.length + 1 + " / 4" : tiles[0]?.name,
+      peer: config.group
+        ? tiles.length + 1 + " / " + config.capacity
+        : tiles[0]?.name,
     });
   }
   function drop(role) {
@@ -74,9 +83,15 @@ export function connect(auth, stream, update, append, close) {
     link.start();
   });
   s.on("signal", (data) => links.get(data.from)?.signal(data));
-  function makeLink({ role, name, epoch, offer }) {
+  function makeLink({ role, name, epoch, offer, chatOnly, camera }) {
     let pc, retry, queue;
-    const tile = { role, name, stream: new MediaStream(), connected: false };
+    const tile = {
+      role,
+      name,
+      camera: camera && !chatOnly,
+      stream: new MediaStream(),
+      connected: false,
+    };
     function stop() {
       clearTimeout(retry);
       pc?.close();
@@ -90,6 +105,11 @@ export function connect(auth, stream, update, append, close) {
       retry = setTimeout(() => s.connected && s.emit("retry", role), 4000);
     }
     async function start() {
+      if (chatOnly) {
+        tile.connected = true;
+        show();
+        return;
+      }
       if (!window.RTCPeerConnection)
         return update({ status: "Chat only · WebRTC unavailable" });
       try {
@@ -124,6 +144,24 @@ export function connect(auth, stream, update, append, close) {
           if (current.connectionState === "connected") {
             clearTimeout(retry);
             tile.connected = true;
+            // Bound each outbound copy in a group mesh.
+            if (config.group)
+              for (const sender of current.getSenders()) {
+                if (sender.track?.kind !== "video") continue;
+                const params = sender.getParameters();
+                if (!params.encodings?.length) continue;
+                for (const encoding of params.encodings) {
+                  encoding.maxBitrate = 180000;
+                  encoding.maxFramerate = 12;
+                  encoding.scaleResolutionDownBy = Math.max(
+                    1,
+                    (sender.track.getSettings().width || 320) / 320,
+                  );
+                }
+                sender.setParameters(params).catch(() => {
+                  /* Browser uses its own congestion control. */
+                });
+              }
             show();
           }
           if (["failed", "disconnected"].includes(current.connectionState))

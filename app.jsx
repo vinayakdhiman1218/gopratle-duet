@@ -238,7 +238,8 @@ function App() {
           </li>
           <li>
             Copy the invite and send it privately. Private rooms seat two. Group
-            rooms seat four, including you.
+            rooms seat 20, including you. Chat in a group skips incoming and
+            outgoing media.
           </li>
           <li>
             Refresh in the same tab to rejoin. Leave keeps your seat. The host
@@ -276,7 +277,7 @@ function App() {
                 : invite
                   ? "Choose how you’d like to join."
                   : state.group
-                    ? "One link. Up to four people."
+                    ? "One link. Up to 20 people."
                     : "One link. Two people. No sign-up."}
             </p>
           </div>
@@ -303,7 +304,7 @@ function App() {
                         checked={!!state.group}
                         onChange={(e) => update({ group: e.target.checked })}
                       />
-                      Group call · up to 4
+                      Group call · up to 20
                     </label>
                   )}
                   {!resume && (
@@ -370,8 +371,11 @@ function App() {
         <article>
           <div>
             <div
+              data-count={(state.tiles?.length || 0) + 1}
               className={
-                state.group && state.tiles?.length ? "stage gridCall" : "stage"
+                state.group && state.tiles?.length
+                  ? "stage gridCall" + (state.tiles.length >= 4 ? " crowd" : "")
+                  : "stage"
               }
             >
               {state.tiles?.map((t) => (
@@ -388,6 +392,11 @@ function App() {
                     playsInline
                     onClick={(e) => e.currentTarget.play().catch(() => {})}
                   />
+                  {!t.camera && (
+                    <strong aria-hidden="true">
+                      {Array.from(t.name)[0].toUpperCase()}
+                    </strong>
+                  )}
                   <span>{t.name}</span>
                 </div>
               ))}

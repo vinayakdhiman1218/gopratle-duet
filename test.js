@@ -1,3 +1,4 @@
+import { io } from "socket.io-client";
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import assert from "node:assert/strict";
@@ -201,10 +202,6 @@ try {
       );
     }, count);
   await Promise.all(members.map((p) => mesh(p, 3)));
-  assert.equal(
-    (await request({ invite: groupLink.split("#")[1], name: "Extra" })).status,
-    409,
-  );
   await third.getByLabel("Message", { exact: true }).fill("Hi everyone!");
   await click(third, "Send");
   await Promise.all(members.map((p) => p.getByText("Hi everyone!").waitFor()));
@@ -213,6 +210,46 @@ try {
   await second.reload();
   await click(second, "Rejoin room");
   await Promise.all(members.map((p) => mesh(p, 3)));
+  const groupInvite = groupLink.split("#")[1];
+  const audience = await Promise.all(
+    Array.from({ length: 16 }, async (_, i) => {
+      const res = await request({ invite: groupInvite, name: "Member " + i });
+      assert.equal(res.status, 200);
+      const socket = io(url, {
+        auth: { ...(await res.json()), chatOnly: true },
+        extraHeaders: { Origin: url },
+        transports: ["websocket"],
+        reconnection: false,
+      });
+      await new Promise((resolve, reject) => {
+        socket.once("ready", resolve);
+        socket.once("connect_error", reject);
+      });
+      return socket;
+    }),
+  );
+  await Promise.all(members.map((p) => p.getByText(/20 \/ 20/).waitFor()));
+  assert.equal(
+    (await request({ invite: groupInvite, name: "Extra" })).status,
+    409,
+  );
+  await audience[15].timeout(5000).emitWithAck("chat", "Twenty here");
+  await host.getByText("Twenty here").waitFor();
+  await host.setViewportSize({ width: 390, height: 844 });
+  assert(
+    await host.evaluate(
+      () =>
+        document.body.scrollWidth <= innerWidth &&
+        [...document.querySelectorAll(".participant")].every(
+          (el) => el.offsetHeight > 45,
+        ),
+    ),
+  );
+  await host.setViewportSize({ width: 1280, height: 720 });
+  for (const s of audience) s.disconnect();
+  console.log(
+    "PASS 20 active seats (4 media + 16 chat), message from seat 20, mobile grid, seat 21 refused",
+  );
   host.on("dialog", (d) => d.accept());
   await click(host, "End for all");
   await Promise.all(

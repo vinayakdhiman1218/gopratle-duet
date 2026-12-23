@@ -76,6 +76,10 @@ const active = (id) => ({
   expires: { $gt: new Date() },
 });
 const fail = (res, error, status = 400) => res.status(status).json({ error });
+const groupSize = 20;
+const guests = Array.from({ length: groupSize - 1 }, (_, i) =>
+  i === 0 ? "guest" : "guest" + (i + 1),
+);
 app.post("/api/rooms", async (req, res) => {
   const { invite, name, group } = req.body || {};
   if (typeof name !== "string" || !name.trim() || name.length > 32)
@@ -97,7 +101,7 @@ app.post("/api/rooms", async (req, res) => {
   const id = hash(invite);
   // Claim each seat atomically. A join request cannot enlarge the room.
   let result;
-  for (const role of ["guest", "guest2", "guest3"]) {
+  for (const role of guests) {
     result = await rooms.updateOne(
       {
         ...active(id),
@@ -121,9 +125,7 @@ app.post("/api/rooms", async (req, res) => {
 async function authenticate({ invite, key } = {}) {
   if (!valid(invite) || !valid(key)) return;
   const room = await rooms.findOne(active(hash(invite)));
-  const role = ["host", "guest", "guest2", "guest3"].find(
-    (r) => room?.[r]?.digest === hash(key),
-  );
+  const role = ["host", ...guests].find((r) => room?.[r]?.digest === hash(key));
   if (role) return { room, role };
 }
 app.post("/api/history", async (req, res) => {
@@ -151,6 +153,7 @@ io.use(async (s, next) => {
     const auth = await authenticate(s.handshake.auth);
     if (!auth) return next(Error("Meeting ended or access expired."));
     s.data = auth;
+    s.data.chatOnly = auth.room.group && s.handshake.auth.chatOnly === true;
     next();
   } catch {
     next(Error("Database unavailable."));
@@ -170,6 +173,8 @@ function pair(a, b) {
       epoch,
       name: other.data.room[role].name,
       offer: s === a,
+      chatOnly: s.data.chatOnly || other.data.chatOnly,
+      camera: other.handshake.auth.camera === true,
     });
   }
 }
@@ -195,7 +200,12 @@ io.on("connection", (s) => {
     });
   }
   s.data.links = new Map();
-  s.emit("ready", { role, iceServers, group: !!room.group });
+  s.emit("ready", {
+    role,
+    iceServers,
+    group: !!room.group,
+    capacity: room.group ? groupSize : 2,
+  });
   for (const other of seats.values()) if (other !== s) pair(other, s);
   const timer = setTimeout(() => {
     s.emit("closed", "Meeting expired.");
@@ -219,7 +229,7 @@ io.on("connection", (s) => {
       count = 0;
       start = Date.now();
     }
-    if (++count > 150) return s.disconnect();
+    if (++count > (room.group ? 450 : 150)) return s.disconnect();
     next();
   });
   s.on("signal", (data) => {

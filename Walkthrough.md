@@ -46,7 +46,14 @@ Now let’s interrupt the signaling connection. Watch the status change. The soc
 
 Riya can leave while Alex stays. Her seat remains reserved, so a stranger can’t inherit her conversation. Alex can also end the room for everyone. Once that happens, the old invite stops working. The database removes expired records in the background. For a larger deployment, the first thing I’d change is the in-memory list of connected users. Multiple servers would need shared presence and coordinated socket routing.
 
-## 04:48 · Future features and consent
+## 04:49 · A room for twenty
 
-Finally, what about transcripts and summaries? They’d need a separate, opt-in media path, with agreement from both people. Temporary recordings would need encrypted storage and verified deletion. Contact sharing warnings could run on the device, before sending, so people could correct a false match. None of that runs during this call. Today, Duet does one thing. It gets two people into a room and helps them stay connected.
+Now, let’s bring in the team. On the home screen, Sam checks Group call before creating the room. One invite now has space for nineteen guests, plus Sam. Watch the counter at the top. Four browsers are sharing test cameras. Sixteen more people are represented by chat clients, so you’ll see their initials. That makes twenty.
 
+## 05:10 · Capacity and bandwidth
+
+Here’s a message from the last seat. One more invite attempt gets a room full response. This checks capacity, not twenty simultaneous cameras. Video still travels directly between browsers. Duet limits outgoing video quality in groups to save bandwidth. For bigger calls, a media server could forward a single upload to multiple viewers.
+
+## 05:33 · Consent and ending the room
+
+What about transcripts and summaries? Those would need everyone’s consent. Temporary recordings would need encrypted storage and verified deletion. Contact sharing warnings could run on the device before sending, so people can correct mistakes. None of that runs here. When Sam ends the room, everyone is disconnected. And that’s Duet. One link for a private conversation, or a group of up to twenty.

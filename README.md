@@ -1,14 +1,14 @@
 # Duet
 
-One link for a private call or a group of up to four, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
+One link for a private call or a group of up to 20, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
 
-[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [44-second quick tour](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Full one-to-one walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
+[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [44-second quick tour](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Narrated walkthrough · 5:58](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
 
-Select **Group call** before creating a room to invite up to three guests. Leave it unchecked for the original two-person flow. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
+Select **Group call** before creating a room to invite up to 19 guests. Leave it unchecked for the original two-person flow. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
 
-![Four-way test call with stock camera inputs](docs/group.jpg)
+![20-seat test with four test cameras and sixteen chat sessions](docs/group.jpg)
 
-The music-only trailer and quick tour use local app screenshots with stock test inputs from Unsplash ([1](https://images.unsplash.com/photo-1500648767791-00dcc994a43e), [2](https://images.unsplash.com/photo-1534528741775-53994a69daeb), [3](https://images.unsplash.com/photo-1506794778202-cad84cf45f1d), [4](https://images.unsplash.com/photo-1531123897727-8f129e1688ce)). The longer walkthrough covers the original private mode before the group option was added.
+The music-only trailer and quick tour use local app screenshots with stock test inputs from Unsplash ([1](https://images.unsplash.com/photo-1500648767791-00dcc994a43e), [2](https://images.unsplash.com/photo-1534528741775-53994a69daeb), [3](https://images.unsplash.com/photo-1506794778202-cad84cf45f1d), [4](https://images.unsplash.com/photo-1531123897727-8f129e1688ce)). The narrated walkthrough preserves the original private-call demo. The group demo starts at 4:49. The group scenes use four camera sessions and sixteen chat clients.
 
 ![Duet call with two test camera feeds](docs/call.jpg)
 
@@ -36,7 +36,7 @@ npm test
 
 The test harness accepts CHROMIUM_PATH for a custom Chromium executable. Only for isolated test browsers where multicast DNS is unavailable, DUET_LOCAL_ICE=1 allows local ICE candidates. These flags do not apply to the app.
 
-Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, reject a third attendee, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices. Group coverage verifies all twelve incoming streams in four independent contexts, rejects a fifth seat, tests group chat and checks rejoin and host termination.
+Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, reject a third attendee, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices. Group coverage verifies all twelve incoming streams in four independent contexts, checks rejoin and host termination, then adds 16 authenticated chat sockets alongside the four browsers, verifies group chat and mobile layout and rejects seat 21.
 
 For a manual smoke test use two different browser profiles or devices with headphones. Create a video room, copy the link and join in the second profile. Verify speech and motion both ways. Mute and disable camera, then restore each. Send chat both ways. Try a third profile. Reload the guest in the same tab and rejoin. Briefly drop Wi-Fi, reconnect and verify video returns. Leave as guest, rejoin, then end as host and try the old link. Repeat with Audio, Chat and denied permissions. For public release repeat across Wi-Fi and cellular, including a relay-only test with a configured TURN service. Local tests cannot establish public reachability or audible quality.
 
@@ -49,7 +49,7 @@ For a manual smoke test use two different browser profiles or devices with headp
 
 ## Design and API
 
-React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media over WebRTC. The signaling process routes offers, answers and candidates only within an authenticated meeting. Existing users offer to each newcomer. Each pair gets a dedicated connection and targeted signals. Four users form six WebRTC connections, with three outbound streams per browser. For larger rooms move media routing to an SFU. Each pairing has a fresh epoch to reject stale signals. Disconnect resets the peer connection. Socket.IO reconnects and reauthenticates. Manual retry requests fresh negotiation.
+React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media over WebRTC. The signaling process routes offers, answers and candidates only within an authenticated meeting. Existing users offer to each newcomer. Each pair gets a dedicated connection and targeted signals. In group mode, Chat uses no media connections. Audio and video participants use a mesh. Each video sender requests a 320-pixel width target, 12 fps and 180 kbps per remote peer, subject to browser support. With 20 cameras that can mean 190 peer connections in total and 19 outgoing video copies per person. Performance depends on device and network. Twenty simultaneous cameras have not been load tested. Use a selective forwarding unit (SFU) for sustained large video calls. Each pairing has a fresh epoch to reject stale signals. Disconnect resets the peer connection. Socket.IO reconnects and reauthenticates. Manual retry requests fresh negotiation.
 
 | JSON POST | Request | Result |
 | --- | --- | --- |
@@ -59,7 +59,7 @@ React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media
 
 Socket auth uses invite and key. ready supplies role and ICE configuration. peer starts pairing. signal relays negotiation. retry requests a new epoch. chat is acknowledged after insert and delivered as message. end is restricted to the host. closed terminates the UI.
 
-Meeting documents use the invitation digest as ID, embed a group flag, host and up to three guests (name, key digest, join time), ended and expires. A single conditional update claims each available seat. Messages reference the meeting digest and store sender role, display name, text, time and expiry. Access expires 24 hours after creation. Mongo TTL cleanup is asynchronous. Ending immediately blocks subsequent access. Chat is server-readable and not end-to-end encrypted. Treat links as private. Direct peers can learn each other's network addresses. Browser permission and a secure context are needed for capture.
+Meeting documents use the invitation digest as ID, embed a group flag, host and up to 19 guests (name, key digest, join time), ended and expires. A single conditional update claims each available seat. Messages reference the meeting digest and store sender role, display name, text, time and expiry. Access expires 24 hours after creation. Mongo TTL cleanup is asynchronous. Ending immediately blocks subsequent access. Chat is server-readable and not end-to-end encrypted. Treat links as private. Direct peers can learn each other's network addresses. Browser permission and a secure context are needed for capture.
 
 Seats stay reserved after leave. Reload the same tab to rejoin. Losing tab storage loses the seat, so create a fresh meeting if needed. No accounts, identity verification, recording, AI or content monitoring. HTTP rate limits and socket event caps are local to one process. Production hardening should add edge connection throttling, shared presence, atomic session ownership and a shared Socket.IO adapter before adding replicas.
 
