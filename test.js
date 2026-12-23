@@ -1,0 +1,153 @@
+import { chromium } from "playwright";
+import { spawn } from "node:child_process";
+import assert from "node:assert/strict";
+import { MongoMemoryServer } from "mongodb-memory-server-core";
+const db = await MongoMemoryServer.create();
+const url = "http://localhost:3499";
+const server = spawn(process.execPath, ["server.js"], {
+  stdio: "inherit",
+  env: {
+    ...process.env,
+    MONGODB_URI: db.getUri(),
+    PUBLIC_ORIGIN: url,
+    PORT: "3499",
+  },
+});
+let browser;
+try {
+  for (let i = 0; i < 50; i++) {
+    if (
+      await fetch(url + "/health")
+        .then((r) => r.ok)
+        .catch(() => false)
+    )
+      break;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+  }
+  const request = async (body) =>
+    fetch(url + "/api/rooms", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  assert.equal((await request({ name: " " })).status, 400);
+  const { invite } = await (await request({ name: "Host" })).json();
+  assert.deepEqual(
+    (await Promise.all(["A", "B"].map((name) => request({ invite, name }))))
+      .map((r) => r.status)
+      .sort(),
+    [200, 409],
+  );
+  assert.equal(
+    (
+      await fetch(url + "/api/history", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ invite, key: "a".repeat(43) }),
+      })
+    ).status,
+    403,
+  );
+  console.log("PASS validation, concurrent join, history authorization");
+  browser = await chromium.launch({
+    args: [
+      "--use-fake-device-for-media-stream",
+      "--use-fake-ui-for-media-stream",
+    ],
+  });
+  const page = async () => {
+    const p = await browser.newPage();
+    p.setDefaultTimeout(12000);
+    p.on("pageerror", (e) => console.log(e.message));
+    return p;
+  };
+  const a = await page(),
+    b = await page(),
+    c = await page();
+  const click = (p, name) =>
+    p.getByRole("button", { name, exact: true }).click();
+  const enter = async (p, link, name) => {
+    await p.goto(link);
+    await p.getByLabel("Your name").fill(name);
+    await click(p, link === url ? "Create room" : "Join room");
+  };
+  const connected = (p) =>
+    p.waitForFunction(() => {
+      const v = document.querySelector("video");
+      return (
+        v?.videoWidth > 0 &&
+        v.srcObject?.getAudioTracks().length === 1 &&
+        document.body.innerText.includes("Connected")
+      );
+    });
+  await enter(a, url, "Alex");
+  await a.getByText("Copy invite").waitFor();
+  await a
+    .context()
+    .grantPermissions([
+      "clipboard-read",
+      "clipboard-write",
+      "camera",
+      "microphone",
+    ]);
+  await click(a, "Copy invite");
+  const link = await a.evaluate(() => navigator.clipboard.readText());
+  assert.equal(link, a.url());
+  let transport;
+  await b.routeWebSocket("**/socket.io/**", (ws) => {
+    transport = ws;
+    ws.connectToServer();
+  });
+  await enter(b, link, "Riya");
+  await Promise.all([connected(a), connected(b)]);
+  await click(a, "Mic on");
+  await click(a, "Camera on");
+  assert.deepEqual(
+    await a
+      .locator("video")
+      .last()
+      .evaluate((v) => v.srcObject.getTracks().map((t) => t.enabled)),
+    [false, false],
+  );
+  await click(a, "Mic off");
+  await click(a, "Camera off");
+  await enter(c, link, "Third");
+  await c.getByText(/Room full/).waitFor();
+  console.log(
+    "PASS invite copy, bidirectional video + audio tracks, device toggles, full room",
+  );
+  await a.getByLabel("Message", { exact: true }).fill("Hello there");
+  await click(a, "Send");
+  await b.getByText("Hello there").waitFor();
+  await b.reload();
+  await click(b, "Rejoin room");
+  await b.getByText("Hello there").waitFor();
+  await connected(b);
+  await transport.close();
+  await b.getByText("Reconnecting…").waitFor();
+  await connected(b);
+  console.log("PASS forced signaling disconnect and recovery");
+  await click(b, "Leave");
+  await a.getByText(/Waiting for/).waitFor();
+  await b.reload();
+  await click(b, "Rejoin room");
+  await connected(b);
+  a.on("dialog", (d) => d.accept());
+  await click(a, "End for all");
+  await b.getByText("Meeting ended.").waitFor();
+  await enter(c, link, "Later");
+  await c.getByText(/invite invalid/).waitFor();
+  console.log("PASS chat restore, leave/rejoin, host end, expired link");
+  await c.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async () => {
+      throw Error("denied");
+    };
+  });
+  await enter(c, url, "Denied");
+  await c.getByText(/Check permissions/).waitFor();
+  console.log("PASS permission denial");
+} finally {
+  await browser?.close();
+  server.kill();
+  await db.stop();
+}
