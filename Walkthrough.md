@@ -1,33 +1,52 @@
-## 00:00
-Welcome to Duet, a one to one calling app for the Go Pratle assignment. This is a local demonstration with synthetic narration and browser test devices. The code was built with Codex assistance. Here is the React entry screen. Alex chooses video. Audio requests just the microphone, and chat skips both permission prompts. The app explains retention before anyone enters.
+# Duet · walkthrough
 
-## 00:28
-Create room sends a request to Express. The server generates separate random values for the invitation and the host seat. Mongo stores their digests. Copy invite shares only the link. Its fragment stays out of ordinary web requests. The app reads that fragment and submits the invite in the request body. Anyone with this link can claim the remaining seat, so share it privately.
+Recorded locally in Chromium with stock camera inputs and synthetic English narration. Screen capture is edited for timing.
 
-## 00:56
-Here is the invite in a separate browser context. Riya enters a display name and chooses Join room. That name is only a label. The server issues a separate guest credential and the client stores it in session storage. Keeping the credential in the same tab allows recovery after reload. Opening the invite on another device does not transfer that identity.
+## 00:00 · A call in two browsers
 
-## 01:22
-A third session tries to join. It sees Room full. The important detail in server dot J S is a conditional Mongo update. It matches only an active meeting without a guest. When two visitors arrive together, only one can change that document. The automated test races two requests and checks for exactly one success. Fixed seats also protect earlier chat from a replacement guest.
+Imagine you’ve got five minutes before your next meeting. You want to talk to one person, and you really don’t want to ask them to install anything. That’s the idea behind Duet. Let’s walk through a call, break the connection, and see what comes back. This is the local build, developed with Codex assistance. The narration is synthetic, and two separate browsers are using stock footage as their cameras.
 
-## 01:51
-The green pattern comes from Chromium. The browsers are actually exchanging media through Web R T C. Socket I O carries the offer, answer and network candidates. Only the host makes offers, which avoids competing negotiations. The guest attaches tracks to the offered channels. Candidates arriving early wait until the remote description is installed. The server does not need to process video frames.
+## 00:25 · Choose your devices
 
-## 02:20
-Alex can disable the microphone and camera independently. These controls change the enabled state of the local media tracks, so the connection stays open. Leaving stops capture completely. Device requests are separate, so denying camera access still permits audio. The app also displays a recovery message when a device fails. The circular arrow lets either participant request a fresh media connection.
+On the first screen, Alex can pick a background. That choice stays in this browser. The important choice is right here, just below the name. Watch what happens when I select audio. Only the microphone is requested. Chat skips both devices. And if the camera is blocked, the call can still continue with whatever the browser allows. Let’s go with video.
 
-## 02:50
-Both participants have sent a message. The server uses the authenticated seat to identify each sender. It validates the message, saves it to Mongo, then broadcasts to this room. On startup the client requests the latest hundred messages and merges them by database identifier with incoming events. This handles a message arriving while the history request is still in flight.
+## 00:49 · Create a room
 
-## 03:18
-Riya reloads the page. Rejoin gives her control over device access again. A temporary socket failure works differently. The client automatically reconnects with its original credential. The server authenticates it and gives both sides a fresh negotiation identifier. Late signals from the previous connection are ignored. A browser test explicitly closes the signaling transport and checks that incoming video returns.
+Here’s the room. Alex has a preview in the corner, and there’s a copy invite button at the top. Under the hood, the React form just sent a name to an Express endpoint. The server returned two random values. One identifies the invitation. The other is Alex’s private seat key. Copy invite only shares the first one. That distinction matters when somebody reloads a tab.
 
-## 03:48
-Here is the restored call and chat. The automated tests use isolated browser sessions and check decoded video dimensions and incoming audio tracks on both sides. Local testing cannot prove connectivity across restricted networks. A production deployment needs secure web sockets and a relay for cases where direct connectivity fails. The server supports time limited relay credentials when configured with a compatible service.
+## 01:15 · Join from an invite
 
-## 04:18
-Riya has left. Her seat remains reserved until the meeting ends or expires. For larger deployments, move live presence and coordination out of the single Node process. A shared socket adapter can route messages between instances. With explicit consent from both users, an optional media service could feed a transcription worker and a summary queue. Neither workflow runs in this demo.
+Now let’s switch to Riya’s browser. She opens the link, types her name, and joins. There’s no account lookup here. The name is just a label. Whoever has the link can claim this seat first, so the link should stay private. Once she joins, the browser saves her own key in session storage. You’ll see why in a minute.
 
-## 04:46
-End for all closes the meeting and blocks reuse of the invite. Mongo expiry indexes handle later cleanup. Future temporary recordings would require consent, encrypted storage and verified deletion. Contact sharing warnings could run locally before sending, with a clear explanation and a way to correct mistakes. There is no monitoring or recording in the application today. That concludes the Duet walkthrough.
+## 01:36 · Camera and microphone
+
+There we go. The large picture is the other browser. The little picture is the local preview. Watch the small one when I switch off the camera. The video track is still there, but it sends black frames. That means we can turn it back on without rebuilding the connection. The microphone works the same way, with silence instead of black frames. Leaving the call stops capture altogether.
+
+## 02:01 · How signaling works
+
+So how do these two browsers find each other? Open call dot J S. The host creates an offer describing the media it can exchange. The guest reads that offer, attaches its tracks, and sends back an answer. Socket I O carries those messages. The browsers exchange possible network routes, and Web R T C handles the media. If a route arrives before the description, the app queues it.
+
+## 02:28 · A two-way video bug
+
+Here’s a case that caught a real bug during development. Both sides said connected, but one video was blank. The guest had created separate media channels instead of using the ones in the offer. Changing how the guest attaches tracks fixed that. The test now checks that both browsers actually decode video, and that each receives an audio track. A green dot alone wouldn’t have caught it.
+
+## 02:53 · Chat across a reload
+
+Let’s send a message from Alex, and reply from Riya’s side. The server identifies the sender using the authenticated socket. It writes the text to Mongo before broadcasting it. Now I’ll reload Riya’s tab. She gets a chance to choose her devices again. When she rejoins, there’s the conversation. The app merges the last hundred saved messages with incoming ones, using each message’s database identifier.
+
+## 03:22 · The third visitor
+
+What happens if a third person tries that same invitation? Here’s Sam. The room is full. In server dot J S, the guest update checks that the room is active and the guest field is empty, all in one database operation. Even if two requests arrive together, only one gets in. There’s a tradeoff here. If someone closes their tab and loses their key, they’ll need a new meeting.
+
+## 03:49 · Recover a dropped connection
+
+Now let’s interrupt the signaling connection. Watch the status change. The socket reconnects, the server checks the seat again, and both browsers start a fresh negotiation. Old signals carry the previous identifier, so they’re ignored. This recovery test runs locally. On restrictive networks, a direct connection might fail. Duet supports temporary relay credentials, but a working relay still needs to be configured and tested across networks.
+
+## 04:19 · Leave or end
+
+Riya can leave while Alex stays. Her seat remains reserved, so a stranger can’t inherit her conversation. Alex can also end the room for everyone. Once that happens, the old invite stops working. The database removes expired records in the background. For a larger deployment, the first thing I’d change is the in-memory list of connected users. Multiple servers would need shared presence and coordinated socket routing.
+
+## 04:48 · Future features and consent
+
+Finally, what about transcripts and summaries? They’d need a separate, opt-in media path, with agreement from both people. Temporary recordings would need encrypted storage and verified deletion. Contact sharing warnings could run on the device, before sending, so people could correct a false match. None of that runs during this call. Today, Duet does one thing. It gets two people into a room and helps them stay connected.
 
