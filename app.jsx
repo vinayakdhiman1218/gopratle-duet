@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { createRoot } from "react-dom/client";
+import { inject } from "@vercel/analytics";
 import {
   MessageCircle,
   CircleHelp,
@@ -21,6 +22,17 @@ import { connect, post } from "./call";
 // Pasting a room link into an open lobby changes only the fragment.
 window.addEventListener("hashchange", () => location.reload());
 const invite = location.hash.slice(1);
+// Only measure public lobby visits. Never include room fragments or query tokens.
+if (location.hostname.endsWith(".vercel.app") && !location.hash && !location.search && location.pathname === "/") {
+  inject({
+    beforeSend(event) {
+      if (event.type !== "pageview" || location.hash || location.search || location.pathname !== "/") return null;
+      const url = new URL(event.url, location.origin);
+      if (url.origin !== location.origin || url.pathname !== "/" || url.hash || url.search) return null;
+      return { ...event, url: location.origin + "/" };
+    },
+  });
+}
 const scenes = ["lake", "dusk", "coast"];
 function App() {
   const [state, set] = useState({
