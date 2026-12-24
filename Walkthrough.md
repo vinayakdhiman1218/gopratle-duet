@@ -1,59 +1,168 @@
-# Duet · walkthrough
+# Duet — updated product walkthrough
 
-Recorded locally in Chromium with stock camera inputs and synthetic English narration. Screen capture is edited for timing.
+Captioned 1080p walkthrough; actual implementation captured in isolated local Chromium sessions using synthetic inputs and a disposable MongoDB database. The public deployment was separately tested. No voice or music; no real personal media or invitation tokens shown.
 
-## 00:00 · A call in two browsers
+## 00:00 — A private call, one link
 
-Imagine you’ve got five minutes before your next meeting. You want to talk to one person, and you really don’t want to ask them to install anything. That’s the idea behind Duet. Let’s walk through a call, break the connection, and see what comes back. This demo runs locally. The narration is synthetic, and two separate browsers are using stock footage as their cameras.
+Duet is a small browser-based communication product. Start a private audio or video meeting without creating an account.
 
-## 00:25 · Choose your devices
+Recorded from the actual implementation in isolated Chromium test sessions using fake media. No personal data or real device capture.
 
-Every time you open Duet, you’ll see a randomly chosen scene. It fades into another one automatically. The choice you make here is how to join. Watch what happens when I select audio. Only the microphone is requested. Chat skips both devices. And if the camera is blocked, the call can still continue with whatever the browser allows. Let’s go with video.
+## 00:14 — Preview before joining
 
-## 00:49 · Create a room
+Join meeting opens a pre-join preview. Test the microphone and camera, verify permissions, and change your mind without creating a room.
 
-Here’s the room. Alex has a preview in the corner, and there’s a copy invite button at the top. Under the hood, the React form just sent a name to an Express endpoint. The server returned two random values. One identifies the invitation. The other is Alex’s private seat key. Copy invite only shares the first one. That distinction matters when somebody reloads a tab.
+Camera feed and audio here are synthetic QA inputs.
 
-## 01:15 · Join from an invite
+## 00:27 — Choose your devices
 
-Now let’s switch to Riya’s browser. She opens the link, types her name, and joins. There’s no account lookup here. The name is just a label. Whoever has the link can claim this seat first, so the link should stay private. Once she joins, the browser saves her own key in session storage. You’ll see why in a minute.
+The accessible glass dropdown selects a camera or microphone. The mic activity meter gives feedback before you enter.
 
-## 01:36 · Camera and microphone
+Browser media access is permission-based; unavailable devices degrade gracefully.
 
-There we go. The large picture is the other browser. The little picture is the local preview. Watch the small one when I switch off the camera. The video track is still there, but it sends black frames. That means we can turn it back on without rebuilding the connection. The microphone works the same way, with silence instead of black frames. Leaving the call stops capture altogether.
+## 00:39 — Choose an effect
 
-## 02:01 · How signaling works
+Natural, portrait, monochrome and related effects are applied to the video pipeline, with a safe fallback when effects are unsupported.
 
-So how do these two browsers find each other? Open call dot J S. The host creates an offer describing the media it can exchange. The guest reads that offer, attaches its tracks, and sends back an answer. Socket I O carries those messages. The browsers exchange possible network routes, and Web R T C handles the media. If a route arrives before the description, the app queues it.
+Portrait is full-frame soft focus, not background segmentation. WebKit effects module was tested; real Safari devices need further testing.
 
-## 02:28 · A two-way video bug
+## 00:51 — Create & invite
 
-Here’s a case that caught a real bug during development. Both sides said connected, but one video was blank. The guest had created separate media channels instead of using the ones in the offer. Changing how the guest attaches tracks fixed that. The test now checks that both browsers actually decode video, and that each receives an audio track. A green dot alone wouldn’t have caught it.
+Create a room, then Copy invite to share its private link. The server returns a room invitation and a distinct participant key.
 
-## 02:53 · Chat across a reload
+The link is not displayed in this video. Keep invite tokens private.
 
-Let’s send a message from Alex, and reply from Riya’s side. The server identifies the sender using the authenticated socket. It writes the text to Mongo before broadcasting it. Now I’ll reload Riya’s tab. She gets a chance to choose her devices again. When she rejoins, there’s the conversation. The app merges the last hundred saved messages with incoming ones, using each message’s database identifier.
+## 01:03 — Guest joins
 
-## 03:22 · The third visitor
+A second browser opens the invite, enters a display name and chooses its devices before joining. No account lookup is required.
 
-What happens if a third person tries that same invitation? Here’s Sam. The room is full. In server dot J S, the guest update checks that the room is active and the guest field is empty, all in one database operation. Even if two requests arrive together, only one gets in. There’s a tradeoff here. If someone closes their tab and loses their key, they’ll need a new meeting.
+Each browser retains its own seat key in session storage for rejoin.
 
-## 03:49 · Recover a dropped connection
+## 01:14 — Audio-first conversation
 
-Now let’s interrupt the signaling connection. Watch the status change. The socket reconnects, the server checks the seat again, and both browsers start a fresh negotiation. Old signals carry the previous identifier, so they’re ignored. This recovery test runs locally. On restrictive networks, a direct connection might fail. Duet supports temporary relay credentials, but a working relay still needs to be configured and tested across networks.
+Connected means both clients have negotiated the call. Start with audio only; mute or unmute without leaving.
 
-## 04:19 · Leave or end
+This demo checks remote media tracks rather than relying only on a green indicator.
 
-Riya can leave while Alex stays. Her seat remains reserved, so a stranger can’t inherit her conversation. Alex can also end the room for everyone. Once that happens, the old invite stops working. The database removes expired records in the background. For a larger deployment, the first thing I’d change is the in-memory list of connected users. Multiple servers would need shared presence and coordinated socket routing.
+## 01:25 — Turn on the camera
 
-## 04:49 · A room for twenty
+An audio-first participant can enable video during the meeting. The remote browser receives the new camera track.
 
-Now, let’s bring in the team. On the home screen, Sam checks Group call before creating the room. One invite now has space for nineteen guests, plus Sam. Watch the counter at the top. Four browsers are sharing test cameras. Sixteen more people are represented by chat clients, so you’ll see their initials. That makes twenty.
+Synthetic test frames demonstrate the upgrade. Mic and camera controls remain independent.
 
-## 05:10 · Capacity and bandwidth
+## 01:38 — Share screen + sound
 
-Here’s a message from the last seat. One more invite attempt gets a room full response. This checks capacity, not twenty simultaneous cameras. Video still travels directly between browsers. Duet limits outgoing video quality in groups to save bandwidth. For bigger calls, a media server could forward a single upload to multiple viewers.
+Share screen requests the display video and audio tracks. Shared audio has its own on/off switch, distinct from the microphone.
 
-## 05:33 · Consent and ending the room
+Synthetic screen stream is injected for safety. The source is a demo canvas, not the user desktop.
 
-What about transcripts and summaries? Those would need everyone’s consent. Temporary recordings would need encrypted storage and verified deletion. Contact sharing warnings could run on the device before sending, so people can correct mistakes. None of that runs here. When Sam ends the room, everyone is disconnected. And that’s Duet. One link for a private conversation, or a group of up to twenty.
+## 01:51 — Remote reception
+
+The guest sees the shared canvas. In the automated test, the receiving peer reported inbound audio energy while the presenter mic was muted.
+
+Screen/audio capture support depends on browser, OS and selected source. A physical cross-network audio test remains outstanding.
+
+## 02:03 — Independent sound control
+
+Toggle just the shared audio, then stop screen sharing. Duet restores camera and microphone state; unsupported audio falls back to video-only sharing.
+
+Microphone silence does not imply that shared sound is muted.
+
+## 02:13 — Send a reaction
+
+Open Reactions to choose a quick acknowledgement while staying in the call.
+
+A validated, rate-limited room event carries the reaction.
+
+## 02:23 — A reaction arrives
+
+The guest sees the reaction overlay in the same meeting. Reactions are ephemeral, separate from persisted chat.
+
+A lightweight realtime interaction without changing call state.
+
+## 02:32 — Chat in the meeting
+
+Send a message from the host; the same text appears on the guest. Express and MongoDB authorize and persist the history before live broadcast.
+
+There is no separate standalone chat mode in the public lobby.
+
+## 02:45 — Third visitor waits
+
+A third participant requesting the same link remains outside the meeting while the host decides. They cannot see room chat or media while waiting.
+
+Private one-to-one is the default.
+
+## 02:57 — Host controls access
+
+The host receives a named join request with Decline and Accept controls. Accepting upgrades the room to a group call.
+
+The approval request is authenticated; concurrent seat changes are checked in the database.
+
+## 03:09 — Decline safely
+
+Decline sends feedback to the visitor and keeps the original two-person session intact. They can submit another request.
+
+This prevents a third visitor unexpectedly entering a private call.
+
+## 03:19 — Host-approved group
+
+After the visitor requests again, the host accepts. The three approved participants now share the same session and chat.
+
+Capacity test: 20 clients total, with 4 test cameras + 16 chat clients. Not a 20-camera quality test.
+
+## 03:32 — Recover conversation
+
+Reload the guest tab and rejoin with its reserved seat key. The earlier message returns from MongoDB history.
+
+The current implementation also reconnects signaling and renegotiates media after a dropped connection.
+
+## 03:45 — Leave individually
+
+Leave stops the local media capture and disconnects the guest. The room remains active; the saved seat allows a later rejoin.
+
+Seats remain reserved rather than being assigned to an unexpected visitor.
+
+## 03:55 — End for everyone
+
+Only the host can end the meeting. Connected guests receive Meeting ended and the existing invitation stops working.
+
+MongoDB expiry indexes remove old room and chat records after their retention window.
+
+## 04:05 — Four clear responsibilities
+
+React manages interface and media controls; Express validates HTTP requests and authorizes invitations. MongoDB persists rooms, seats and chat. Socket.IO signals peer events; WebRTC transports media directly.
+
+Architecture diagram.
+
+## 04:23 — Why this design?
+
+A direct WebRTC connection reduces server media bandwidth for one-to-one calls; Socket.IO handles offer, answer, ICE, chat, reactions and admission events. MongoDB is the durable source of truth.
+
+Authenticated room and seat keys; queued ICE candidates; database-write-before-broadcast; explicit permissions and stopped tracks on leave.
+
+## 04:40 — Recovery and limits
+
+Public app: duet-bay.vercel.app. Hobby function lifetime is 300 seconds; reconnect and renegotiation are required when a function cycles. Direct ICE is configured; no TURN relay or physical cross-network call has been verified.
+
+For production: long-running signaling service, shared Socket.IO adapter/presence, TURN relay, and an SFU for larger group calls.
+
+## 04:55 — AI is an opt-in extension
+
+Transcription and summaries: obtain explicit revocable consent from all participants; route only approved media to an asynchronous transcription service with access controls.
+
+Temporary recordings: encrypted private storage, short-lived signed links, lifecycle auto-deletion, verified cleanup and deletion of derivatives.
+
+## 05:12 — Privacy-aware monitoring
+
+Contact-detail sharing: begin with disclosed, opt-in on-device pattern warnings before sending; let people correct false positives. Do not retain matched text or scan private calls.
+
+These three extensions are design proposals, not implemented features.
+
+## 05:27 — Duet
+
+One link. A private conversation. A clear path to scale.
+
+Public: https://duet-bay.vercel.app/
+Repo: github.com/vinayakdhiman1218/gopratle-duet
+
+**Runtime:** 5:40.

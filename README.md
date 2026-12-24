@@ -2,7 +2,7 @@
 
 One link for a private call or a group of up to 20, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
 
-[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [44-second quick tour](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Narrated walkthrough · 5:58](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed transcript](Walkthrough.md)
+[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Earlier quick tour · 44s](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Updated captioned walkthrough · 5:40](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed walkthrough notes](Walkthrough.md)
 
 Select **Group call** before creating a room to invite up to 19 guests. Leave it unchecked for the original two-person flow. If a third person requests access to a full private call, they wait for the authenticated host to accept or decline. Acceptance atomically assigns an additional seat and upgrades the call to a group; later guests require approval too. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
 
@@ -10,11 +10,11 @@ Before joining, choose Video or Audio and select **Join meeting**. Camera/microp
 
 ![20-seat test with four test cameras and sixteen chat sessions](docs/group.jpg)
 
-The music-only trailer and quick tour use local app screenshots with stock test inputs from Unsplash ([1](https://images.unsplash.com/photo-1500648767791-00dcc994a43e), [2](https://images.unsplash.com/photo-1534528741775-53994a69daeb), [3](https://images.unsplash.com/photo-1506794778202-cad84cf45f1d), [4](https://images.unsplash.com/photo-1531123897727-8f129e1688ce)). The narrated walkthrough preserves the original private-call demo. The group demo starts at 4:49. The group scenes use four camera sessions and sixteen chat clients.
+The 1080p captioned walkthrough demonstrates the current implementation in isolated Chromium sessions using synthetic media and a disposable MongoDB instance. The live public deployment was tested separately. The launch trailer uses actual app captures with stock test camera inputs, not real meeting participants; both updated videos are silent, with no newly generated sound or music.
 
-![Duet call with two test camera feeds](docs/call.jpg)
+![Earlier Duet call with two stock test camera feeds](docs/call.jpg)
 
-The edited screen recording uses two Chromium sessions and synthetic English narration. The [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/) clips are stock camera inputs from Pexels. The people shown are not participants or endorsers. The app does not record calls.
+The stock camera imagery originates from the previous Duet walkthrough's [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/) test footage. The people depicted are not Duet participants or endorsers. The app does not record calls. The earlier quick tour and group still are archival product visuals.
 
 Duet starts with a random local wallpaper and switches to a different scene every 18 seconds while visible. Reduced motion skips the crossfade. Photos from Unsplash — [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b).
 
