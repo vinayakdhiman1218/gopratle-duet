@@ -20,9 +20,11 @@ import {
   MonitorUp,
   MonitorOff,
   Smile,
+  Volume2,
+  VolumeX,
 } from "lucide-react";
 import { connect, post } from "./call";
-import { effectTrack, videoEffects } from "./media";
+import { effectTrack, videoEffects, mixShareAudio } from "./media";
 import GlassSelect from "./GlassSelect";
 const reactionsList = [
   ["👍", "Thumbs up"],
@@ -97,6 +99,9 @@ function App() {
     generation = useRef(0),
     screenTrack = useRef(null),
     cameraBeforeShare = useRef(null),
+    micBeforeShare = useRef(null),
+    screenAudioTrack = useRef(null),
+    audioMixer = useRef(null),
     reactionTimers = useRef(new Set());
   const [preview, setPreview] = useState(false);
   const [devices, setDevices] = useState([]);
@@ -110,6 +115,8 @@ function App() {
   const [deciding, setDeciding] = useState("");
   const [sharing, setSharing] = useState(false);
   const [shareBusy, setShareBusy] = useState(false);
+  const [screenSound, setScreenSound] = useState("none");
+  const [videoOnlyFallback, setVideoOnlyFallback] = useState(false);
   const [reactionOpen, setReactionOpen] = useState(false);
   const [reactions, setReactions] = useState([]);
   function stopDevices() {
@@ -119,6 +126,12 @@ function App() {
       screenTrack.current.stop();
       screenTrack.current = null;
     }
+    screenAudioTrack.current?.stop();
+    screenAudioTrack.current = null;
+    micBeforeShare.current?.stop();
+    micBeforeShare.current = null;
+    audioMixer.current?.stop();
+    audioMixer.current = null;
     cameraBeforeShare.current?.track?.stop();
     cameraBeforeShare.current = null;
     effectCleanup.current?.();
@@ -143,8 +156,11 @@ function App() {
   function trackOf(kind) {
     return media.current?.getTracks().find((t) => t.kind === kind);
   }
+  function micTrack() {
+    return audioMixer.current ? micBeforeShare.current : trackOf("audio");
+  }
   function active(kind) {
-    const t = trackOf(kind);
+    const t = kind === "audio" ? micTrack() : trackOf(kind);
     return !!(t?.enabled && t.readyState === "live");
   }
   function updatePreview() {
@@ -380,7 +396,7 @@ function App() {
   }
   async function toggle(kind, inCall = false) {
     if (deviceBusy) return;
-    const track = trackOf(kind),
+    const track = kind === "audio" ? micTrack() : trackOf(kind),
       enabled = active(kind);
     if (track?.readyState === "live") {
       track.enabled = !enabled;
@@ -393,7 +409,20 @@ function App() {
     setDeviceWarning("");
     const version = generation.current;
     try {
-      if ((await acquire(kind, choices[kind])) && inCall)
+      if (kind === "audio" && audioMixer.current) {
+        const input = await navigator.mediaDevices.getUserMedia({
+          audio: choices.audio ? { deviceId: { exact: choices.audio } } : true,
+        });
+        const mic = input.getAudioTracks()[0];
+        if (version !== generation.current || !audioMixer.current) {
+          input.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        micBeforeShare.current?.stop();
+        micBeforeShare.current = mic;
+        audioMixer.current.setMic(mic);
+        updatePreview();
+      } else if ((await acquire(kind, choices[kind])) && inCall)
         session.current?.refreshMedia();
     } catch (error) {
       const msg =
@@ -518,6 +547,23 @@ function App() {
         update({ warning: "Reaction not sent. Try again shortly." });
     });
   }
+  function restoreShareAudio() {
+    const mixer = audioMixer.current;
+    if (mixer) {
+      media.current?.removeTrack(mixer.track);
+      mixer.stop();
+      audioMixer.current = null;
+      const mic = micBeforeShare.current;
+      micBeforeShare.current = null;
+      if (mic?.readyState === "live") media.current.addTrack(mic);
+    }
+    if (screenAudioTrack.current) {
+      screenAudioTrack.current.onended = null;
+      screenAudioTrack.current.stop();
+      screenAudioTrack.current = null;
+    }
+    setScreenSound("none");
+  }
   function stopSharing() {
     const screen = screenTrack.current;
     if (!screen) return;
@@ -532,11 +578,19 @@ function App() {
       if (rawCamera.current) rawCamera.current.enabled = previous.enabled;
       media.current.addTrack(previous.track);
     }
+    restoreShareAudio();
     setSharing(false);
+    update({ warning: "" });
     updatePreview();
     session.current?.refreshMedia({ sharing: false });
   }
-  async function shareScreen() {
+  function toggleScreenSound() {
+    const t = screenAudioTrack.current;
+    if (t?.readyState !== "live") return;
+    t.enabled = !t.enabled;
+    setScreenSound(t.enabled ? "on" : "off");
+  }
+  async function shareScreen({ withSound = true } = {}) {
     if (sharing) {
       stopSharing();
       return;
@@ -550,17 +604,85 @@ function App() {
       return;
     }
     setShareBusy(true);
+    setVideoOnlyFallback(false);
     update({ warning: "" });
     const version = generation.current;
+    let context,
+      display,
+      warning = "";
     try {
-      const display = await navigator.mediaDevices.getDisplayMedia({
+      // Unlock the mixer during the user's click, before the system picker.
+      if (withSound)
+        try {
+          context = new (window.AudioContext || window.webkitAudioContext)();
+          context.resume().catch(() => {});
+        } catch {}
+      const constraints =
+        navigator.mediaDevices.getSupportedConstraints?.() || {};
+      display = await navigator.mediaDevices.getDisplayMedia({
         video: true,
-        audio: false,
+        audio: withSound
+          ? constraints.restrictOwnAudio
+            ? { restrictOwnAudio: true }
+            : true
+          : false,
+        selfBrowserSurface: "exclude",
+        systemAudio: withSound ? "include" : "exclude",
       });
       const screen = display.getVideoTracks()[0];
       if (!screen || version !== generation.current) {
         display.getTracks().forEach((t) => t.stop());
+        context?.close().catch(() => {});
         return;
+      }
+      const shared = display.getAudioTracks()[0];
+      if (shared && withSound) {
+        try {
+          if (!context) throw Error("Audio mixing unavailable");
+          await Promise.race([
+            context.resume(),
+            new Promise((_, reject) =>
+              setTimeout(
+                () => reject(Error("Audio mixer did not start")),
+                3500,
+              ),
+            ),
+          ]);
+          if (version !== generation.current) {
+            display.getTracks().forEach((t) => t.stop());
+            context.close().catch(() => {});
+            return;
+          }
+          const mic = trackOf("audio"),
+            mixer = mixShareAudio(context, shared, mic);
+          micBeforeShare.current = mic;
+          audioMixer.current = mixer;
+          screenAudioTrack.current = shared;
+          if (mic) media.current.removeTrack(mic);
+          media.current.addTrack(mixer.track);
+          shared.onended = () => {
+            setScreenSound("unavailable");
+            update({
+              warning: "Shared audio ended. Your microphone is unchanged.",
+            });
+          };
+          setScreenSound("on");
+          context = null;
+        } catch {
+          shared.stop();
+          context?.close().catch(() => {});
+          setScreenSound("unavailable");
+          warning =
+            "Screen audio could not be mixed. Microphone audio is still available.";
+        }
+      } else {
+        display.getAudioTracks().forEach((t) => t.stop());
+        context?.close().catch(() => {});
+        context = null;
+        setScreenSound("unavailable");
+        if (withSound)
+          warning =
+            "This share has no audio. Choose a Chrome/Edge tab and enable Share tab audio if the browser offers it.";
       }
       const previous = trackOf("video");
       cameraBeforeShare.current = previous
@@ -576,16 +698,27 @@ function App() {
       media.current.addTrack(screen);
       screen.onended = stopSharing;
       setSharing(true);
+      update({ warning });
       updatePreview();
       session.current?.refreshMedia({ sharing: true });
     } catch (e) {
-      if (version === generation.current)
+      display?.getTracks().forEach((t) => t.stop());
+      context?.close().catch(() => {});
+      if (version === generation.current) {
+        const unsupported =
+          withSound &&
+          (e.name === "TypeError" ||
+            e.name === "NotSupportedError" ||
+            e.name === "OverconstrainedError");
+        setVideoOnlyFallback(unsupported);
         update({
-          warning:
-            e.name === "NotAllowedError" || e.name === "AbortError"
+          warning: unsupported
+            ? "This browser cannot capture screen audio. Share video only or use a supported browser."
+            : e.name === "NotAllowedError" || e.name === "AbortError"
               ? "Screen sharing cancelled or not permitted."
               : "Screen sharing could not start. Check browser permissions.",
         });
+      }
     } finally {
       if (version === generation.current) setShareBusy(false);
     }
@@ -1078,11 +1211,30 @@ function App() {
                 type="button"
                 disabled={(!online && !sharing) || shareBusy || deviceBusy}
                 aria-pressed={sharing}
-                onClick={shareScreen}
+                onClick={() => shareScreen()}
               >
                 {sharing ? <MonitorOff /> : <MonitorUp />}
                 {sharing ? "Stop sharing" : "Share screen"}
               </button>
+              {sharing && (screenSound === "on" || screenSound === "off") && (
+                <button
+                  type="button"
+                  aria-pressed={screenSound === "on"}
+                  onClick={toggleScreenSound}
+                >
+                  {screenSound === "on" ? <Volume2 /> : <VolumeX />} Shared
+                  audio {screenSound}
+                </button>
+              )}
+              {!sharing && videoOnlyFallback && (
+                <button
+                  type="button"
+                  disabled={shareBusy}
+                  onClick={() => shareScreen({ withSound: false })}
+                >
+                  Share without audio
+                </button>
+              )}
               <div className="reactionControl">
                 <button
                   type="button"

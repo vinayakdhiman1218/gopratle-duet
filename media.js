@@ -98,3 +98,45 @@ export async function effectTrack(raw, effect) {
     throw error;
   }
 }
+
+// Combine microphone and user-authorized display audio into a single WebRTC
+// audio track. Never connect the mix to local speakers (no feedback loop).
+export function mixShareAudio(context, displayTrack, microphoneTrack) {
+  const destination = context.createMediaStreamDestination();
+  let micNode;
+  const nodes = [];
+  function connectInput(track) {
+    if (!track || track.readyState !== "live") return null;
+    const input = context.createMediaStreamSource(new MediaStream([track]));
+    const gain = context.createGain();
+    gain.gain.value = 0.72;
+    input.connect(gain);
+    gain.connect(destination);
+    const node = { input, gain };
+    nodes.push(node);
+    return node;
+  }
+  connectInput(displayTrack);
+  const setMic = (track) => {
+    if (micNode) {
+      micNode.input.disconnect();
+      micNode.gain.disconnect();
+    }
+    micNode = connectInput(track);
+  };
+  setMic(microphoneTrack);
+  return {
+    track: destination.stream.getAudioTracks()[0],
+    setMic,
+    stop() {
+      for (const node of nodes) {
+        try {
+          node.input.disconnect();
+          node.gain.disconnect();
+        } catch {}
+      }
+      destination.stream.getTracks().forEach((t) => t.stop());
+      context.close().catch(() => {});
+    },
+  };
+}

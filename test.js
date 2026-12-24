@@ -77,7 +77,8 @@ try {
     b = await page(),
     c = await page();
   await a.addInitScript(() => {
-    navigator.mediaDevices.getDisplayMedia = async () => {
+    navigator.mediaDevices.getDisplayMedia = async (options) => {
+      window.qaShareAudioRequested = !!options.audio;
       const canvas = document.createElement("canvas");
       canvas.width = 960;
       canvas.height = 540;
@@ -96,7 +97,25 @@ try {
         clearInterval(timer);
         orig();
       };
+      if (options.audio && !window.qaVideoOnly) {
+        const mockAudio = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+        });
+        const audio = mockAudio.getAudioTracks()[0];
+        window.qaScreenSound = audio;
+        stream.addTrack(audio);
+      }
       return stream;
+    };
+  });
+  await b.addInitScript(() => {
+    const Original = window.RTCPeerConnection;
+    window.qaPeers = [];
+    window.RTCPeerConnection = class extends Original {
+      constructor(...args) {
+        super(...args);
+        window.qaPeers.push(this);
+      }
     };
   });
   const click = (p, name) =>
@@ -211,13 +230,44 @@ try {
   await a.getByRole("button", { name: "Thumbs up", exact: true }).click();
   await b.locator(".floatingReaction").filter({ hasText: "👍" }).waitFor();
   console.log("PASS ephemeral reactions delivered to remote peer");
+  await click(a, "Mic on"); // mute microphone; shared sound must remain independent
   await click(a, "Share screen");
+  await a
+    .getByRole("button", { name: "Shared audio on", exact: true })
+    .waitFor();
+  assert(
+    await a.evaluate(
+      () => window.qaShareAudioRequested && window.qaScreenSound.enabled,
+    ),
+  );
+  await a.getByRole("button", { name: "Mic off", exact: true }).waitFor();
   await b.getByText(/Sharing screen/).waitFor();
   await b.waitForFunction(
     () =>
       document.querySelector(".screenParticipant video")?.videoWidth === 960,
   );
+  await b.waitForFunction(async () => {
+    const pc = window.qaPeers.find((p) => p.connectionState === "connected");
+    if (!pc) return false;
+    const stats = await pc.getStats();
+    return [...stats.values()].some(
+      (x) =>
+        x.type === "inbound-rtp" &&
+        x.kind === "audio" &&
+        (x.totalAudioEnergy || 0) > 0.00001,
+    );
+  });
+  await click(a, "Shared audio on");
+  assert(await a.evaluate(() => !window.qaScreenSound.enabled));
+  await click(a, "Mic off");
+  await a.getByRole("button", { name: "Mic on", exact: true }).waitFor();
+  await click(a, "Shared audio off");
+  assert(await a.evaluate(() => window.qaScreenSound.enabled));
   await click(a, "Stop sharing");
+  assert.equal(
+    await a.evaluate(() => window.qaScreenSound.readyState),
+    "ended",
+  );
   await b.waitForFunction(
     () =>
       !document.querySelector(".screenParticipant") &&
@@ -227,8 +277,20 @@ try {
         ?.textContent.includes("Connected"),
   );
   console.log(
-    "PASS synthetic display track shared with peer and camera restored",
+    "PASS synthetic display video/audio energy, independent mute, camera/mic restored",
   );
+  await a.evaluate(() => (window.qaVideoOnly = true));
+  await click(a, "Share screen");
+  await a.getByText(/This share has no audio/).waitFor();
+  assert.equal(
+    await a
+      .getByRole("button", { name: "Shared audio on", exact: true })
+      .count(),
+    0,
+  );
+  await click(a, "Stop sharing");
+  await connected(b);
+  console.log("PASS no audio capture browser fallback");
   await enter(c, link, "Third");
   await c.getByText("Waiting for host approval").waitFor();
   assert.equal(await c.getByRole("heading", { name: "Room chat" }).count(), 0);
