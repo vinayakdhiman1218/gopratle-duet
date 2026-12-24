@@ -17,9 +17,22 @@ import {
   AudioLines,
   ArrowRight,
   RefreshCw,
+  MonitorUp,
+  MonitorOff,
+  Smile,
 } from "lucide-react";
 import { connect, post } from "./call";
 import { effectTrack, videoEffects } from "./media";
+import GlassSelect from "./GlassSelect";
+const reactionsList = [
+  ["👍", "Thumbs up"],
+  ["❤️", "Heart"],
+  ["👏", "Clap"],
+  ["😂", "Laugh"],
+  ["🎉", "Celebrate"],
+  ["😮", "Surprised"],
+  ["👎", "Thumbs down"],
+];
 // Pasting a room link into an open lobby changes only the fragment.
 window.addEventListener("hashchange", () => location.reload());
 const invite = location.hash.slice(1);
@@ -81,7 +94,10 @@ function App() {
     previewVideo = useRef(),
     rawCamera = useRef(),
     effectCleanup = useRef(),
-    generation = useRef(0);
+    generation = useRef(0),
+    screenTrack = useRef(null),
+    cameraBeforeShare = useRef(null),
+    reactionTimers = useRef(new Set());
   const [preview, setPreview] = useState(false);
   const [devices, setDevices] = useState([]);
   const [choices, setChoices] = useState({ audio: "", video: "" });
@@ -92,8 +108,19 @@ function App() {
   const [waiting, setWaiting] = useState(null);
   const [joinRequests, setJoinRequests] = useState([]);
   const [deciding, setDeciding] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
+  const [reactionOpen, setReactionOpen] = useState(false);
+  const [reactions, setReactions] = useState([]);
   function stopDevices() {
     generation.current++;
+    if (screenTrack.current) {
+      screenTrack.current.onended = null;
+      screenTrack.current.stop();
+      screenTrack.current = null;
+    }
+    cameraBeforeShare.current?.track?.stop();
+    cameraBeforeShare.current = null;
     effectCleanup.current?.();
     effectCleanup.current = null;
     rawCamera.current?.stop();
@@ -102,6 +129,8 @@ function App() {
   }
   function stop() {
     session.current?.stop();
+    for (const t of reactionTimers.current) clearTimeout(t);
+    reactionTimers.current.clear();
     stopDevices();
   }
   async function refreshDevices() {
@@ -120,6 +149,7 @@ function App() {
   }
   function updatePreview() {
     if (previewVideo.current) previewVideo.current.srcObject = media.current;
+    if (local.current) local.current.srcObject = media.current;
     update({});
   }
   async function acquire(kind, id = "", requestedEffect = effect) {
@@ -444,6 +474,7 @@ function App() {
           };
         }),
       finish,
+      displayReaction,
     );
   }, [auth]);
   async function enter(e) {
@@ -469,40 +500,126 @@ function App() {
       update({ busy: false, error: e.message });
     }
   }
+  function displayReaction(event) {
+    if (!event?.id || !reactionsList.some(([emoji]) => emoji === event.emoji))
+      return;
+    setReactions((old) => [...old, event].slice(-8));
+    const timer = setTimeout(() => {
+      setReactions((old) => old.filter((x) => x.id !== event.id));
+      reactionTimers.current.delete(timer);
+    }, 3200);
+    reactionTimers.current.add(timer);
+  }
+  function sendReaction(emoji) {
+    if (!online) return;
+    setReactionOpen(false);
+    session.current?.socket.timeout(3000).emit("reaction", emoji, (err, ok) => {
+      if (err || !ok)
+        update({ warning: "Reaction not sent. Try again shortly." });
+    });
+  }
+  function stopSharing() {
+    const screen = screenTrack.current;
+    if (!screen) return;
+    screen.onended = null;
+    media.current.removeTrack(screen);
+    screen.stop();
+    screenTrack.current = null;
+    const previous = cameraBeforeShare.current;
+    cameraBeforeShare.current = null;
+    if (previous?.track?.readyState === "live") {
+      previous.track.enabled = previous.enabled;
+      if (rawCamera.current) rawCamera.current.enabled = previous.enabled;
+      media.current.addTrack(previous.track);
+    }
+    setSharing(false);
+    updatePreview();
+    session.current?.refreshMedia({ sharing: false });
+  }
+  async function shareScreen() {
+    if (sharing) {
+      stopSharing();
+      return;
+    }
+    if (shareBusy || deviceBusy) return;
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      update({
+        warning:
+          "Screen sharing is unavailable in this browser or on this device.",
+      });
+      return;
+    }
+    setShareBusy(true);
+    update({ warning: "" });
+    const version = generation.current;
+    try {
+      const display = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+        audio: false,
+      });
+      const screen = display.getVideoTracks()[0];
+      if (!screen || version !== generation.current) {
+        display.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const previous = trackOf("video");
+      cameraBeforeShare.current = previous
+        ? { track: previous, enabled: previous.enabled }
+        : null;
+      if (previous) {
+        media.current.removeTrack(previous);
+        previous.enabled = false;
+      }
+      if (rawCamera.current) rawCamera.current.enabled = false;
+      screen.contentHint = "detail";
+      screenTrack.current = screen;
+      media.current.addTrack(screen);
+      screen.onended = stopSharing;
+      setSharing(true);
+      updatePreview();
+      session.current?.refreshMedia({ sharing: true });
+    } catch (e) {
+      if (version === generation.current)
+        update({
+          warning:
+            e.name === "NotAllowedError" || e.name === "AbortError"
+              ? "Screen sharing cancelled or not permitted."
+              : "Screen sharing could not start. Check browser permissions.",
+        });
+    } finally {
+      if (version === generation.current) setShareBusy(false);
+    }
+  }
   function control(kind, On, Off, label) {
     const enabled = active(kind);
     return (
       <button
         type="button"
         aria-pressed={enabled}
-        disabled={deviceBusy}
+        disabled={deviceBusy || shareBusy || (sharing && kind === "video")}
         onClick={() => toggle(kind, true)}
       >
         {enabled ? <On /> : <Off />}
-        {label} {enabled ? "on" : "off"}
+        {sharing && kind === "video"
+          ? "Camera paused"
+          : label + (enabled ? " on" : " off")}
       </button>
     );
   }
   function deviceSelect(kind, label) {
     return (
-      <label className="deviceChoice">
-        {label}
-        <select
-          aria-label={label}
-          value={choices[kind]}
-          disabled={deviceBusy || busy || !!waiting}
-          onChange={(e) => selectDevice(kind, e.target.value)}
-        >
-          <option value="">System default</option>
-          {devices
+      <GlassSelect
+        label={label}
+        value={choices[kind]}
+        disabled={deviceBusy || busy || !!waiting}
+        options={[
+          ["", "System default"],
+          ...devices
             .filter((d) => d.kind === kind + "input" && d.deviceId)
-            .map((d, i) => (
-              <option key={d.deviceId} value={d.deviceId}>
-                {d.label || label + " " + (i + 1)}
-              </option>
-            ))}
-        </select>
-      </label>
+            .map((d, i) => [d.deviceId, d.label || label + " " + (i + 1)]),
+        ]}
+        onChange={(id) => selectDevice(kind, id)}
+      />
     );
   }
   async function copy() {
@@ -721,21 +838,13 @@ function App() {
                       {deviceSelect("video", "Camera device")}
                       {deviceSelect("audio", "Microphone device")}
                     </div>
-                    <label className="deviceChoice">
-                      Video effect
-                      <select
-                        aria-label="Video effect"
-                        value={effect}
-                        disabled={deviceBusy || busy || !!waiting}
-                        onChange={(e) => selectEffect(e.target.value)}
-                      >
-                        {videoEffects.map(([value, label]) => (
-                          <option key={value} value={value}>
-                            {label}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <GlassSelect
+                      label="Video effect"
+                      value={effect}
+                      options={videoEffects}
+                      disabled={deviceBusy || busy || !!waiting}
+                      onChange={selectEffect}
+                    />
                     {effect === "portrait" && (
                       <p className="hint">
                         Soft focus and vignette on the full frame. Not
@@ -837,7 +946,7 @@ function App() {
                       · No recording
                     </p>
                     <button className="primary" disabled={busy}>
-                      Preview devices <ArrowRight />
+                      Join meeting <ArrowRight />
                     </button>
                   </form>
                 )}
@@ -860,7 +969,12 @@ function App() {
               }
             >
               {state.tiles?.map((t) => (
-                <div className="participant" key={t.role}>
+                <div
+                  className={
+                    "participant" + (t.screen ? " screenParticipant" : "")
+                  }
+                  key={t.role}
+                >
                   <video
                     aria-label={t.name}
                     ref={(el) => {
@@ -878,7 +992,10 @@ function App() {
                       {Array.from(t.name)[0].toUpperCase()}
                     </strong>
                   )}
-                  <span>{t.name}</span>
+                  <span>
+                    {t.name}
+                    {t.screen ? " · Sharing screen" : ""}
+                  </span>
                 </div>
               ))}
               {!state.tiles?.length && (
@@ -899,7 +1016,25 @@ function App() {
                   </time>
                 )}
               </b>
-              <video aria-label="You" ref={local} muted autoPlay playsInline />
+              <video
+                aria-label="You"
+                className={sharing ? "localSharing" : ""}
+                ref={local}
+                muted
+                autoPlay
+                playsInline
+              />
+              {sharing && (
+                <div className="sharingBadge">You are sharing your screen</div>
+              )}
+              <div className="reactionOverlay" aria-live="polite">
+                {reactions.map((event) => (
+                  <div key={event.id} className="floatingReaction">
+                    <span>{event.emoji}</span>
+                    <small>{event.name}</small>
+                  </div>
+                ))}
+              </div>
             </div>
             {warning && <p role="alert">{warning}</p>}
             {role === "host" && joinRequests.length > 0 && (
@@ -939,6 +1074,45 @@ function App() {
             <nav>
               {control("audio", Mic, MicOff, "Mic")}
               {control("video", Video, VideoOff, "Camera")}
+              <button
+                type="button"
+                disabled={(!online && !sharing) || shareBusy || deviceBusy}
+                aria-pressed={sharing}
+                onClick={shareScreen}
+              >
+                {sharing ? <MonitorOff /> : <MonitorUp />}
+                {sharing ? "Stop sharing" : "Share screen"}
+              </button>
+              <div className="reactionControl">
+                <button
+                  type="button"
+                  aria-label="Reactions"
+                  aria-expanded={reactionOpen}
+                  disabled={!online}
+                  onClick={() => setReactionOpen((v) => !v)}
+                >
+                  <Smile /> Reactions
+                </button>
+                {reactionOpen && (
+                  <div
+                    className="reactionPicker"
+                    role="group"
+                    aria-label="Choose reaction"
+                  >
+                    {reactionsList.map(([emoji, label]) => (
+                      <button
+                        type="button"
+                        key={emoji}
+                        aria-label={label}
+                        title={label}
+                        onClick={() => sendReaction(emoji)}
+                      >
+                        {emoji}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
               <button
                 title="Reconnect media"
                 disabled={!online}

@@ -76,13 +76,36 @@ try {
   const a = await page(),
     b = await page(),
     c = await page();
+  await a.addInitScript(() => {
+    navigator.mediaDevices.getDisplayMedia = async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 960;
+      canvas.height = 540;
+      const ctx = canvas.getContext("2d");
+      let n = 0;
+      const draw = () => {
+        ctx.fillStyle = n++ % 2 ? "#f2ce76" : "#2b608e";
+        ctx.fillRect(0, 0, 960, 540);
+      };
+      draw();
+      const timer = setInterval(draw, 50),
+        stream = canvas.captureStream(20),
+        t = stream.getVideoTracks()[0];
+      const orig = t.stop.bind(t);
+      t.stop = () => {
+        clearInterval(timer);
+        orig();
+      };
+      return stream;
+    };
+  });
   const click = (p, name) =>
     p.getByRole("button", { name, exact: true }).click();
   const enter = async (p, link, name) => {
     if (p.url() === link) await p.reload();
     else await p.goto(link);
     await p.getByLabel("Your name").fill(name);
-    await click(p, "Preview devices");
+    await click(p, "Join meeting");
     await click(p, link === url ? "Create room" : "Join room");
   };
   const connected = (p) =>
@@ -115,7 +138,7 @@ try {
   );
   await c.getByLabel("Your name").fill("Preview QA");
   await click(c, "Video");
-  await click(c, "Preview devices");
+  await click(c, "Join meeting");
   await c.waitForFunction(
     () =>
       document.querySelector('video[aria-label="Camera preview"]')?.videoWidth >
@@ -124,12 +147,17 @@ try {
   assert(!c.url().includes("#"));
   await c.getByLabel("Camera device").waitFor();
   await c.getByLabel("Microphone device").waitFor();
-  await c.getByLabel("Video effect").selectOption("warm");
+  await c.getByRole("combobox", { name: "Video effect" }).click();
+  await c.getByRole("option", { name: "Warm light" }).click();
   await c.waitForFunction(
     () =>
-      !document.querySelector('select[aria-label="Video effect"]')?.disabled,
+      !document.querySelector('[role=combobox][aria-label="Video effect"]')
+        ?.disabled,
   );
-  assert.equal(await c.getByLabel("Video effect").inputValue(), "warm");
+  assert.match(
+    await c.getByRole("combobox", { name: "Video effect" }).innerText(),
+    /Warm light/,
+  );
   await c.evaluate(
     () =>
       (window.previewTestTracks = document
@@ -179,6 +207,28 @@ try {
   );
   await click(a, "Mic off");
   await click(a, "Camera off");
+  await click(a, "Reactions");
+  await a.getByRole("button", { name: "Thumbs up", exact: true }).click();
+  await b.locator(".floatingReaction").filter({ hasText: "👍" }).waitFor();
+  console.log("PASS ephemeral reactions delivered to remote peer");
+  await click(a, "Share screen");
+  await b.getByText(/Sharing screen/).waitFor();
+  await b.waitForFunction(
+    () =>
+      document.querySelector(".screenParticipant video")?.videoWidth === 960,
+  );
+  await click(a, "Stop sharing");
+  await b.waitForFunction(
+    () =>
+      !document.querySelector(".screenParticipant") &&
+      document.querySelector(".participant video")?.videoWidth > 0 &&
+      document
+        .querySelector("[role=status]")
+        ?.textContent.includes("Connected"),
+  );
+  console.log(
+    "PASS synthetic display track shared with peer and camera restored",
+  );
   await enter(c, link, "Third");
   await c.getByText("Waiting for host approval").waitFor();
   assert.equal(await c.getByRole("heading", { name: "Room chat" }).count(), 0);
@@ -191,7 +241,7 @@ try {
   await click(a, "Send");
   await b.getByText("Hello there").waitFor();
   await b.reload();
-  await click(b, "Preview devices");
+  await click(b, "Join meeting");
   await click(b, "Rejoin room");
   await b.getByText("Hello there").waitFor();
   await connected(b);
@@ -202,7 +252,7 @@ try {
   await click(b, "Leave");
   await a.getByText(/Waiting for/).waitFor();
   await b.reload();
-  await click(b, "Preview devices");
+  await click(b, "Join meeting");
   await click(b, "Rejoin room");
   await connected(b);
   a.on("dialog", (d) => d.accept());
@@ -227,14 +277,14 @@ try {
     await p.goto(link);
     await click(p, "Audio");
     await p.getByLabel("Your name").fill(name);
-    await click(p, "Preview devices");
+    await click(p, "Join meeting");
     await click(p, action);
   }
   await audioHost.getByText("Copy invite").waitFor();
   await audioGuest.goto(audioHost.url());
   await click(audioGuest, "Audio");
   await audioGuest.getByLabel("Your name").fill("Audio guest");
-  await click(audioGuest, "Preview devices");
+  await click(audioGuest, "Join meeting");
   await click(audioGuest, "Join room");
   for (const p of [audioHost, audioGuest])
     await p.waitForFunction(
@@ -280,7 +330,7 @@ try {
   await host.goto(url);
   await host.getByLabel("Group call", { exact: false }).check();
   await host.getByLabel("Your name").fill("Sam");
-  await click(host, "Preview devices");
+  await click(host, "Join meeting");
   await click(host, "Create room");
   await host.getByText("Copy invite").waitFor();
   const groupLink = host.url();
@@ -306,7 +356,7 @@ try {
   await click(second, "Leave");
   await mesh(fourth, 2);
   await second.reload();
-  await click(second, "Preview devices");
+  await click(second, "Join meeting");
   await click(second, "Rejoin room");
   await Promise.all(members.map((p) => mesh(p, 3)));
   const groupInvite = groupLink.split("#")[1];

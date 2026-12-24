@@ -10,11 +10,13 @@ export async function post(path, body) {
   if (!r.ok) throw Error(data.error);
   return data;
 }
-export function connect(auth, stream, update, append, close) {
+export function connect(auth, stream, update, append, close, reaction) {
+  let sharing = false;
   const mediaAuth = () => ({
     ...auth,
     chatOnly: stream.getTracks().length === 0,
     camera: stream.getVideoTracks().some((t) => t.readyState === "live"),
+    screen: sharing,
   });
   const s = io({
     auth: mediaAuth(),
@@ -59,6 +61,7 @@ export function connect(auth, stream, update, append, close) {
       );
   });
   s.on("message", (msg) => append([msg]));
+  s.on("reaction", (event) => reaction?.(event));
   s.on("closed", close);
   s.on("notice", (error) => update({ error }));
   s.on("disconnect", (reason) => {
@@ -84,12 +87,13 @@ export function connect(auth, stream, update, append, close) {
     link.start();
   });
   s.on("signal", (data) => links.get(data.from)?.signal(data));
-  function makeLink({ role, name, epoch, offer, chatOnly, camera }) {
+  function makeLink({ role, name, epoch, offer, chatOnly, camera, screen }) {
     let pc, retry, queue;
     const tile = {
       role,
       name,
       camera: camera && !chatOnly,
+      screen: screen === true,
       stream: new MediaStream(),
       connected: false,
     };
@@ -146,7 +150,7 @@ export function connect(auth, stream, update, append, close) {
             clearTimeout(retry);
             tile.connected = true;
             // Bound each outbound copy in a group mesh.
-            if (config.group)
+            if (config.group && !sharing)
               for (const sender of current.getSenders()) {
                 if (sender.track?.kind !== "video") continue;
                 const params = sender.getParameters();
@@ -212,8 +216,9 @@ export function connect(auth, stream, update, append, close) {
   }
   return {
     socket: s,
-    refreshMedia() {
+    refreshMedia(options = {}) {
       if (disposed) return;
+      if (typeof options.sharing === "boolean") sharing = options.sharing;
       s.auth = mediaAuth();
       reset();
       update({ tiles: [], online: false, status: "Reconnecting…", peer: "" });

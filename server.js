@@ -299,6 +299,7 @@ function pair(a, b) {
       offer: s === a,
       chatOnly: s.data.chatOnly || other.data.chatOnly,
       camera: other.handshake.auth.camera === true,
+      screen: other.handshake.auth.screen === true,
     });
   }
 }
@@ -382,6 +383,18 @@ io.on("connection", (s) => {
       lastRetry.set(seat, Date.now());
       pair(other, s);
     }
+  });
+  let lastReaction = 0;
+  s.on("reaction", (emoji, ack) => {
+    if (typeof ack !== "function") return;
+    if (
+      !["👍", "❤️", "👏", "😂", "🎉", "😮", "👎"].includes(emoji) ||
+      Date.now() - lastReaction < 650
+    )
+      return ack(false);
+    lastReaction = Date.now();
+    io.to(id).emit("reaction", { emoji, name: room[role].name, id: token() });
+    ack(true);
   });
   let sent = 0;
   s.on("chat", async (text, ack) => {

@@ -14,32 +14,64 @@ export async function effectTrack(raw, effect) {
   source.muted = true;
   source.playsInline = true;
   source.srcObject = new MediaStream([raw]);
+  // Safari may not render a detached MediaStream video. Keep the muted source
+  // off-screen (not display:none) and remove it during cleanup.
+  source.setAttribute("aria-hidden", "true");
+  source.style.cssText =
+    "position:fixed;left:-10000px;top:0;width:1px;height:1px;pointer-events:none;opacity:0";
+  document.body.append(source);
   let timer, output;
   const stop = () => {
     clearInterval(timer);
     output?.getTracks().forEach((t) => t.stop());
     source.pause();
     source.srcObject = null;
+    source.remove();
   };
   try {
     await source.play();
-    canvas.width = Math.min(source.videoWidth || 640, 1280);
+    canvas.width = Math.min(source.videoWidth || 640, 640);
     canvas.height = Math.round(
       (canvas.width * (source.videoHeight || 480)) / (source.videoWidth || 640),
     );
-    const ctx = canvas.getContext("2d", { alpha: false });
-    if (!ctx || !("filter" in ctx))
-      throw new Error("Video effects are not available in this browser.");
+    const ctx = canvas.getContext("2d", {
+      alpha: false,
+      willReadFrequently: true,
+    });
+    if (!ctx) throw new Error("Video effects are unavailable in this browser.");
+    // Do not rely on CanvasRenderingContext2D.filter (not implemented in Safari).
+    // Apply color transforms to pixels; soft portrait uses down/up-sampling.
+    const soft = document.createElement("canvas");
+    soft.width = Math.max(1, Math.round(canvas.width * 0.48));
+    soft.height = Math.max(1, Math.round(canvas.height * 0.48));
+    const blur = soft.getContext("2d", { alpha: false });
     function draw() {
       if (source.readyState < 2) return;
-      ctx.filter =
-        effect === "warm"
-          ? "sepia(0.2) saturate(1.15) brightness(1.06)"
-          : effect === "mono"
-            ? "grayscale(1)"
-            : "blur(0.8px) contrast(0.94) brightness(1.08)";
-      ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
-      ctx.filter = "none";
+      if (effect === "portrait" && blur) {
+        blur.drawImage(source, 0, 0, soft.width, soft.height);
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(soft, 0, 0, canvas.width, canvas.height);
+      } else ctx.drawImage(source, 0, 0, canvas.width, canvas.height);
+      const frame = ctx.getImageData(0, 0, canvas.width, canvas.height),
+        d = frame.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const r = d[i],
+          g = d[i + 1],
+          b = d[i + 2];
+        if (effect === "mono") {
+          const l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          d[i] = d[i + 1] = d[i + 2] = l;
+        } else if (effect === "warm") {
+          d[i] = r * 1.08 + 8;
+          d[i + 1] = g * 1.03 + 3;
+          d[i + 2] = b * 0.91;
+        } else {
+          d[i] = (r - 128) * 0.94 + 136;
+          d[i + 1] = (g - 128) * 0.94 + 136;
+          d[i + 2] = (b - 128) * 0.94 + 136;
+        }
+      }
+      ctx.putImageData(frame, 0, 0);
       if (effect === "portrait") {
         const g = ctx.createRadialGradient(
           canvas.width / 2,
@@ -56,9 +88,11 @@ export async function effectTrack(raw, effect) {
       }
     }
     draw();
-    output = canvas.captureStream(24);
-    timer = setInterval(draw, 1000 / 24);
-    return { track: output.getVideoTracks()[0], stop };
+    output = canvas.captureStream(20);
+    const track = output.getVideoTracks()[0];
+    if (!track) throw new Error("This browser cannot send filtered video.");
+    timer = setInterval(draw, 1000 / 20);
+    return { track, stop };
   } catch (error) {
     stop();
     throw error;
