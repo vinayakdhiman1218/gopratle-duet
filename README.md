@@ -2,7 +2,7 @@
 
 One link for a private call or a group of up to 20, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
 
-[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Earlier quick tour · 44s](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Updated narrated walkthrough · 5:58](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed walkthrough notes](Walkthrough.md)
+[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Earlier quick tour · 44s](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Updated narrated walkthrough · 5:39](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed walkthrough notes](Walkthrough.md)
 
 Select **Group call** before creating a room to invite up to 19 guests. Leave it unchecked for the original two-person flow. If a third person requests access to a full private call, they wait for the authenticated host to accept or decline. Acceptance atomically assigns an additional seat and upgrades the call to a group; later guests require approval too. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
 
@@ -10,7 +10,7 @@ Before joining, choose Video or Audio and select **Join meeting**. Camera/microp
 
 ![20-seat test with four test cameras and sixteen chat sessions](docs/group.jpg)
 
-The revised 5:58 narrated walkthrough preserves the original narration and updates the feature visuals using isolated Chromium sessions with test media. On-screen release notes clarify earlier behavior superseded by the current release. The live public deployment was tested separately. The revised trailer preserves the original 28-second soundtrack and uses actual app captures with stock test camera inputs, not real meeting participants.
+The revised 5:39 narrated walkthrough uses the original accurate narration, omitting outdated sections and replacing them with current captioned demonstrations. Feature visuals use isolated Chromium sessions with test media. The live public deployment was tested separately. The revised trailer preserves the original 28-second soundtrack and uses actual app captures with stock test camera inputs, not real meeting participants.
 
 ![Earlier Duet call with two stock test camera feeds](docs/call.jpg)
 
