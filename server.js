@@ -7,6 +7,7 @@ import { randomBytes, createHash, createHmac } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { MongoClient } from "mongodb";
 import { Server } from "socket.io";
+import { fileURLToPath } from "node:url";
 
 const env = process.env,
   local = process.argv.includes("--local");
@@ -49,7 +50,9 @@ app.use(
     },
   }),
 );
-app.use(express.static("public"));
+const publicDir = fileURLToPath(new URL("./public/", import.meta.url));
+app.use(express.static(publicDir));
+app.get("/", (req, res) => res.sendFile("index.html", { root: publicDir }));
 app.get("/health", async (req, res) => {
   await db.command({ ping: 1 });
   res.send("ok");
