@@ -323,20 +323,14 @@ function App() {
                     </label>
                   )}
                   <div className="modes">
-                    {["Video", "Audio", "Chat"].map((m) => (
+                    {["Video", "Audio"].map((m) => (
                       <button
                         key={m}
                         type="button"
                         aria-pressed={mode === m}
                         onClick={() => update({ mode: m })}
                       >
-                        {m === "Video" ? (
-                          <Video />
-                        ) : m === "Audio" ? (
-                          <Mic />
-                        ) : (
-                          <MessageCircle />
-                        )}
+                        {m === "Video" ? <Video /> : <Mic />}
                         {m}
                       </button>
                     ))}
