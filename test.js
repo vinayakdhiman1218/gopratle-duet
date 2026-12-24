@@ -79,8 +79,10 @@ try {
   const click = (p, name) =>
     p.getByRole("button", { name, exact: true }).click();
   const enter = async (p, link, name) => {
-    await p.goto(link);
+    if (p.url() === link) await p.reload();
+    else await p.goto(link);
     await p.getByLabel("Your name").fill(name);
+    await click(p, "Preview devices");
     await click(p, link === url ? "Create room" : "Join room");
   };
   const connected = (p) =>
@@ -107,8 +109,42 @@ try {
   assert(await c.evaluate(() => document.body.scrollWidth <= innerWidth));
   await click(c, "Audio");
   await c.getByText(/Microphone only/).waitFor();
-  await click(c, "Chat");
-  await c.getByText(/No device access/).waitFor();
+  assert.equal(
+    await c.getByRole("button", { name: "Chat", exact: true }).count(),
+    0,
+  );
+  await c.getByLabel("Your name").fill("Preview QA");
+  await click(c, "Video");
+  await click(c, "Preview devices");
+  await c.waitForFunction(
+    () =>
+      document.querySelector('video[aria-label="Camera preview"]')?.videoWidth >
+      0,
+  );
+  assert(!c.url().includes("#"));
+  await c.getByLabel("Camera device").waitFor();
+  await c.getByLabel("Microphone device").waitFor();
+  await c.getByLabel("Video effect").selectOption("warm");
+  await c.waitForFunction(
+    () =>
+      !document.querySelector('select[aria-label="Video effect"]')?.disabled,
+  );
+  assert.equal(await c.getByLabel("Video effect").inputValue(), "warm");
+  await c.evaluate(
+    () =>
+      (window.previewTestTracks = document
+        .querySelector('video[aria-label="Camera preview"]')
+        .srcObject.getTracks()),
+  );
+  await click(c, "Back");
+  assert(
+    await c.evaluate(() =>
+      window.previewTestTracks.every((t) => t.readyState === "ended"),
+    ),
+  );
+  console.log(
+    "PASS pre-join preview, device selection, effect and cancellation cleanup",
+  );
   console.log(
     "PASS mobile layout, guide, automatic wallpaper rotation and device choices",
   );
@@ -144,7 +180,10 @@ try {
   await click(a, "Mic off");
   await click(a, "Camera off");
   await enter(c, link, "Third");
-  await c.getByText(/Room full/).waitFor();
+  await c.getByText("Waiting for host approval").waitFor();
+  assert.equal(await c.getByRole("heading", { name: "Room chat" }).count(), 0);
+  await a.getByRole("button", { name: "Decline Third" }).click();
+  await c.getByText(/host declined/).waitFor();
   console.log(
     "PASS invite copy, bidirectional video + audio tracks, device toggles, full room",
   );
@@ -152,6 +191,7 @@ try {
   await click(a, "Send");
   await b.getByText("Hello there").waitFor();
   await b.reload();
+  await click(b, "Preview devices");
   await click(b, "Rejoin room");
   await b.getByText("Hello there").waitFor();
   await connected(b);
@@ -162,6 +202,7 @@ try {
   await click(b, "Leave");
   await a.getByText(/Waiting for/).waitFor();
   await b.reload();
+  await click(b, "Preview devices");
   await click(b, "Rejoin room");
   await connected(b);
   a.on("dialog", (d) => d.accept());
@@ -178,11 +219,68 @@ try {
   await enter(c, url, "Denied");
   await c.getByText(/Check permissions/).waitFor();
   console.log("PASS permission denial");
+  const audioHost = await page(),
+    audioGuest = await page();
+  for (const [p, link, name, action] of [
+    [audioHost, url, "Audio host", "Create room"],
+  ]) {
+    await p.goto(link);
+    await click(p, "Audio");
+    await p.getByLabel("Your name").fill(name);
+    await click(p, "Preview devices");
+    await click(p, action);
+  }
+  await audioHost.getByText("Copy invite").waitFor();
+  await audioGuest.goto(audioHost.url());
+  await click(audioGuest, "Audio");
+  await audioGuest.getByLabel("Your name").fill("Audio guest");
+  await click(audioGuest, "Preview devices");
+  await click(audioGuest, "Join room");
+  for (const p of [audioHost, audioGuest])
+    await p.waitForFunction(
+      () =>
+        document
+          .querySelector("[role=status]")
+          ?.textContent.includes("Connected") &&
+        document
+          .querySelector(".participant video")
+          ?.srcObject?.getAudioTracks().length === 1,
+    );
+  await click(audioHost, "Camera off");
+  await audioGuest.waitForFunction(
+    () =>
+      document.querySelector(".participant video")?.videoWidth > 0 &&
+      document
+        .querySelector("[role=status]")
+        ?.textContent.includes("Connected"),
+  );
+  assert(
+    await audioHost
+      .locator('video[aria-label="You"]')
+      .evaluate((v) => v.srcObject.getVideoTracks().length === 1),
+  );
+  console.log("PASS audio-call camera upgrade and remote video");
+  const newGuest = await page();
+  await enter(newGuest, audioHost.url(), "Extra guest");
+  await newGuest.getByText("Waiting for host approval").waitFor();
+  assert.equal(
+    await newGuest.getByRole("heading", { name: "Room chat" }).count(),
+    0,
+  );
+  await audioHost.getByRole("button", { name: "Accept Extra guest" }).click();
+  await newGuest.getByRole("heading", { name: "Room chat" }).waitFor();
+  for (const p of [audioHost, audioGuest, newGuest])
+    await p.getByText(/3 \/ 20/).waitFor();
+  console.log("PASS host-approved third participant upgrades to group call");
+  audioHost.on("dialog", (d) => d.accept());
+  await click(audioHost, "End for all");
+  await audioGuest.getByText("Meeting ended.").waitFor();
   const members = await Promise.all([page(), page(), page(), page()]);
   const [host, second, third, fourth] = members;
   await host.goto(url);
   await host.getByLabel("Group call", { exact: false }).check();
   await host.getByLabel("Your name").fill("Sam");
+  await click(host, "Preview devices");
   await click(host, "Create room");
   await host.getByText("Copy invite").waitFor();
   const groupLink = host.url();
@@ -208,6 +306,7 @@ try {
   await click(second, "Leave");
   await mesh(fourth, 2);
   await second.reload();
+  await click(second, "Preview devices");
   await click(second, "Rejoin room");
   await Promise.all(members.map((p) => mesh(p, 3)));
   const groupInvite = groupLink.split("#")[1];

@@ -87,7 +87,7 @@ const guests = Array.from({ length: groupSize - 1 }, (_, i) =>
   i === 0 ? "guest" : "guest" + (i + 1),
 );
 app.post("/api/rooms", async (req, res) => {
-  const { invite, name, group } = req.body || {};
+  const { invite, name, group, wait } = req.body || {};
   if (typeof name !== "string" || !name.trim() || name.length > 32)
     return fail(res, "Enter a name up to 32 characters.");
   const key = token(),
@@ -111,21 +111,47 @@ app.post("/api/rooms", async (req, res) => {
     result = await rooms.updateOne(
       {
         ...active(id),
-        ...(role === "guest" ? {} : { group: true }),
+        ...(role === "guest"
+          ? {}
+          : { group: true, admissionRequired: { $ne: true } }),
         [role]: { $exists: false },
       },
       { $set: { [role]: person } },
     );
     if (result.matchedCount) break;
   }
-  if (!result.matchedCount)
-    return fail(
-      res,
-      (await rooms.findOne(active(id)))
-        ? "Room full. All seats are taken."
-        : "Meeting ended or invite invalid.",
-      409,
+  if (!result.matchedCount) {
+    const room = await rooms.findOne(active(id));
+    if (!room) return fail(res, "Meeting ended or invite invalid.", 409);
+    if (wait !== true || guests.every((role) => room[role]))
+      return fail(res, "Room full. All seats are taken.", 409);
+    // A full 1:1 call is never enlarged automatically. The candidate keeps a
+    // private key; the host receives only the request ID and display name.
+    const requestId = token();
+    const queued = await rooms.updateOne(
+      {
+        ...active(id),
+        $expr: {
+          $lt: [
+            { $size: { $objectToArray: { $ifNull: ["$requests", {}] } } },
+            50,
+          ],
+        },
+      },
+      {
+        $set: {
+          ["requests." + requestId]: {
+            ...person,
+            status: "pending",
+            requested: new Date(),
+          },
+        },
+      },
     );
+    if (!queued.matchedCount)
+      return fail(res, "Waiting room is full or the meeting ended.", 409);
+    return res.status(202).json({ pending: true, invite, requestId, key });
+  }
   res.json({ invite, key });
 });
 async function authenticate({ invite, key } = {}) {
@@ -134,6 +160,98 @@ async function authenticate({ invite, key } = {}) {
   const role = ["host", ...guests].find((r) => room?.[r]?.digest === hash(key));
   if (role) return { room, role };
 }
+// Admission requests are persisted, so host and waiting guest do not have
+// to share a Vercel function instance. Only the authenticated host can decide.
+app.post("/api/admissions", async (req, res) => {
+  const auth = await authenticate(req.body || {});
+  if (!auth || auth.role !== "host")
+    return fail(res, "Host authorization required.", 403);
+  const { room } = auth,
+    { requestId, decision } = req.body || {};
+  const fresh = Date.now() - 5 * 60 * 1000;
+  const list = () =>
+    Object.entries(room.requests || {})
+      .filter(
+        ([, r]) => r.status === "pending" && r.requested.getTime() > fresh,
+      )
+      .map(([id, r]) => ({ id, name: r.name }));
+  if (!decision) return res.json({ requests: list(), group: !!room.group });
+  if (!valid(requestId) || !["accept", "decline"].includes(decision))
+    return fail(res, "Invalid decision.");
+  const candidate = room.requests?.[requestId],
+    path = "requests." + requestId;
+  if (
+    !candidate ||
+    candidate.status !== "pending" ||
+    candidate.requested.getTime() <= fresh
+  )
+    return fail(res, "Request expired or already decided.", 409);
+  const pending = {
+    ...active(room._id),
+    [path + ".status"]: "pending",
+    [path + ".requested"]: { $gt: new Date(fresh) },
+  };
+  if (decision === "decline") {
+    const r = await rooms.updateOne(pending, {
+      $set: { [path + ".status"]: "declined" },
+    });
+    if (!r.matchedCount) return fail(res, "Request already decided.", 409);
+    return res.json({ ok: true, group: !!room.group });
+  }
+  // Assign an additional seat and mark approved in one atomic document update.
+  for (const role of guests.slice(1)) {
+    const r = await rooms.updateOne(
+      { ...pending, [role]: { $exists: false } },
+      {
+        $set: {
+          group: true,
+          admissionRequired: true,
+          [role]: {
+            name: candidate.name,
+            digest: candidate.digest,
+            joined: new Date(),
+          },
+          [path + ".status"]: "accepted",
+        },
+      },
+    );
+    if (r.matchedCount) return res.json({ ok: true, group: true });
+  }
+  return fail(
+    res,
+    "Room full. All seats are taken or request already decided.",
+    409,
+  );
+});
+app.post("/api/admission-status", async (req, res) => {
+  const { invite, key, requestId, cancel } = req.body || {};
+  if (!valid(invite) || !valid(key) || !valid(requestId))
+    return fail(res, "Invalid request.", 403);
+  const room = await rooms.findOne(active(hash(invite))),
+    request = room?.requests?.[requestId];
+  if (!room) return res.json({ status: "ended" });
+  if (!request || request.digest !== hash(key))
+    return fail(res, "Invalid request.", 403);
+  const path = "requests." + requestId;
+  if (cancel === true && request.status === "pending") {
+    await rooms.updateOne(
+      {
+        ...active(room._id),
+        [path + ".status"]: "pending",
+        [path + ".digest"]: hash(key),
+      },
+      { $set: { [path + ".status"]: "cancelled" } },
+    );
+    return res.json({ status: "cancelled" });
+  }
+  return res.json({
+    status:
+      request.status === "pending" &&
+      Date.now() - request.requested.getTime() > 5 * 60 * 1000
+        ? "expired"
+        : request.status,
+  });
+});
 app.post("/api/history", async (req, res) => {
   const auth = await authenticate(req.body || {});
   if (!auth) return fail(res, "Meeting ended or access expired.", 403);
@@ -206,19 +324,34 @@ io.on("connection", (s) => {
     });
   }
   s.data.links = new Map();
-  s.emit("ready", {
+  s.data.readyInfo = {
     role,
     iceServers,
     group: !!room.group,
     capacity: room.group ? groupSize : 2,
-  });
-  for (const other of seats.values()) if (other !== s) pair(other, s);
+  };
+  s.emit("ready", s.data.readyInfo);
+  for (const other of seats.values())
+    if (other !== s) {
+      // An authorized additional guest upgrades the live participants' UI.
+      if (room.group && !other.data.room.group) {
+        other.data.room.group = true;
+        other.data.readyInfo = {
+          ...other.data.readyInfo,
+          group: true,
+          capacity: groupSize,
+        };
+        other.emit("ready", other.data.readyInfo);
+      }
+      pair(other, s);
+    }
   const timer = setTimeout(() => {
     s.emit("closed", "Meeting expired.");
     s.disconnect();
   }, room.expires - Date.now());
   s.on("disconnect", () => {
     clearTimeout(timer);
+    if (seats.get(role) !== s) return;
     seats.delete(role);
     if (!seats.size) peers.delete(id);
     else

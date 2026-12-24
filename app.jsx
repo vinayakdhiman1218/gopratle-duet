@@ -19,16 +19,34 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { connect, post } from "./call";
+import { effectTrack, videoEffects } from "./media";
 // Pasting a room link into an open lobby changes only the fragment.
 window.addEventListener("hashchange", () => location.reload());
 const invite = location.hash.slice(1);
 // Only measure public lobby visits. Never include room fragments or query tokens.
-if (location.hostname.endsWith(".vercel.app") && !location.hash && !location.search && location.pathname === "/") {
+if (
+  location.hostname.endsWith(".vercel.app") &&
+  !location.hash &&
+  !location.search &&
+  location.pathname === "/"
+) {
   inject({
     beforeSend(event) {
-      if (event.type !== "pageview" || location.hash || location.search || location.pathname !== "/") return null;
+      if (
+        event.type !== "pageview" ||
+        location.hash ||
+        location.search ||
+        location.pathname !== "/"
+      )
+        return null;
       const url = new URL(event.url, location.origin);
-      if (url.origin !== location.origin || url.pathname !== "/" || url.hash || url.search) return null;
+      if (
+        url.origin !== location.origin ||
+        url.pathname !== "/" ||
+        url.hash ||
+        url.search
+      )
+        return null;
       return { ...event, url: location.origin + "/" };
     },
   });
@@ -59,11 +77,340 @@ function App() {
   const local = useRef(),
     session = useRef(),
     history = useRef(),
-    media = useRef();
-  function stop() {
-    session.current?.stop();
+    media = useRef(),
+    previewVideo = useRef(),
+    rawCamera = useRef(),
+    effectCleanup = useRef(),
+    generation = useRef(0);
+  const [preview, setPreview] = useState(false);
+  const [devices, setDevices] = useState([]);
+  const [choices, setChoices] = useState({ audio: "", video: "" });
+  const [effect, setEffect] = useState("none");
+  const [deviceBusy, setDeviceBusy] = useState(false);
+  const [deviceWarning, setDeviceWarning] = useState("");
+  const [micLevel, setMicLevel] = useState(0);
+  const [waiting, setWaiting] = useState(null);
+  const [joinRequests, setJoinRequests] = useState([]);
+  const [deciding, setDeciding] = useState("");
+  function stopDevices() {
+    generation.current++;
+    effectCleanup.current?.();
+    effectCleanup.current = null;
+    rawCamera.current?.stop();
+    rawCamera.current = null;
     media.current?.getTracks().forEach((t) => t.stop());
   }
+  function stop() {
+    session.current?.stop();
+    stopDevices();
+  }
+  async function refreshDevices() {
+    try {
+      setDevices(await navigator.mediaDevices.enumerateDevices());
+    } catch {
+      setDevices([]);
+    }
+  }
+  function trackOf(kind) {
+    return media.current?.getTracks().find((t) => t.kind === kind);
+  }
+  function active(kind) {
+    const t = trackOf(kind);
+    return !!(t?.enabled && t.readyState === "live");
+  }
+  function updatePreview() {
+    if (previewVideo.current) previewVideo.current.srcObject = media.current;
+    update({});
+  }
+  async function acquire(kind, id = "", requestedEffect = effect) {
+    const version = generation.current;
+    if (!navigator.mediaDevices?.getUserMedia)
+      throw new Error(
+        "Camera and microphone require a secure, supported browser.",
+      );
+    const source = await navigator.mediaDevices.getUserMedia({
+      [kind]: id ? { deviceId: { exact: id } } : true,
+    });
+    const raw = source.getTracks()[0];
+    if (!raw || version !== generation.current) {
+      source.getTracks().forEach((t) => t.stop());
+      return false;
+    }
+    let processed = { track: raw, stop() {} };
+    try {
+      if (kind === "video") processed = await effectTrack(raw, requestedEffect);
+    } catch (err) {
+      raw.stop();
+      throw err;
+    }
+    if (version !== generation.current) {
+      processed.stop();
+      raw.stop();
+      return false;
+    }
+    const previous = trackOf(kind);
+    if (previous) {
+      media.current.removeTrack(previous);
+      previous.stop();
+    }
+    if (kind === "video") {
+      effectCleanup.current?.();
+      rawCamera.current?.stop();
+      rawCamera.current = raw;
+      effectCleanup.current = processed.stop;
+    }
+    const track = processed.track;
+    media.current.addTrack(track);
+    raw.onended = () => {
+      track.stop();
+      setDeviceWarning("Device disconnected. Select another device to retry.");
+      update({ warning: "Device disconnected. Turn it on again to retry." });
+    };
+    setChoices((old) => ({ ...old, [kind]: raw.getSettings().deviceId || id }));
+    updatePreview();
+    await refreshDevices();
+    return true;
+  }
+  async function beginPreview(e) {
+    e.preventDefault();
+    stopDevices();
+    media.current = new MediaStream();
+    setDeviceWarning("");
+    setPreview(true);
+    setDeviceBusy(true);
+    update({ error: "" });
+    const version = generation.current;
+    const denied = [];
+    for (const kind of mode === "Video" ? ["audio", "video"] : ["audio"]) {
+      if (generation.current !== version) break;
+      try {
+        await acquire(kind, choices[kind], effect);
+      } catch {
+        denied.push(kind === "audio" ? "Microphone" : "Camera");
+      }
+    }
+    if (generation.current === version) {
+      setDeviceWarning(
+        denied.length
+          ? denied.join(" + ") +
+              " unavailable. Check permissions and retry, or join without them."
+          : "",
+      );
+      setDeviceBusy(false);
+      refreshDevices();
+    }
+  }
+  function cancelPreview() {
+    if (waiting)
+      post("admission-status", { ...waiting, cancel: true }).catch(() => {});
+    setWaiting(null);
+    stopDevices();
+    setPreview(false);
+    setDeviceBusy(false);
+    setDeviceWarning("");
+    update({ error: "", busy: false });
+  }
+  function completeJoin(credentials) {
+    sessionStorage.setItem(credentials.invite, credentials.key);
+    window.history.replaceState(null, "", "#" + credentials.invite);
+    setWaiting(null);
+    setPreview(false);
+    update({ auth: credentials, busy: false, warning: deviceWarning });
+  }
+  useEffect(() => {
+    if (!waiting) return;
+    let disposed = false,
+      running = false;
+    async function poll() {
+      if (running || disposed) return;
+      running = true;
+      try {
+        const { status } = await post("admission-status", waiting);
+        if (disposed) return;
+        if (status === "accepted")
+          completeJoin({ invite: waiting.invite, key: waiting.key });
+        else if (status !== "pending") {
+          setWaiting(null);
+          update({
+            busy: false,
+            error:
+              status === "declined"
+                ? "The host declined your request."
+                : "Your request expired or the meeting ended.",
+          });
+        }
+      } catch (e) {
+        if (!disposed)
+          update({ error: "Could not check the request. Retrying…" });
+      } finally {
+        running = false;
+      }
+    }
+    poll();
+    const timer = setInterval(poll, 3500);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [waiting]);
+  useEffect(() => {
+    if (!auth || role !== "host") {
+      setJoinRequests([]);
+      return;
+    }
+    let disposed = false,
+      running = false;
+    async function poll() {
+      if (running || disposed) return;
+      running = true;
+      try {
+        const result = await post("admissions", auth);
+        if (!disposed) {
+          setJoinRequests(result.requests || []);
+          if (result.group) update({ group: true });
+        }
+      } catch {
+      } finally {
+        running = false;
+      }
+    }
+    poll();
+    const timer = setInterval(poll, 3500);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [auth, role]);
+  async function decide(requestId, decision) {
+    if (deciding) return;
+    setDeciding(requestId);
+    try {
+      const result = await post("admissions", { ...auth, requestId, decision });
+      setJoinRequests((old) => old.filter((r) => r.id !== requestId));
+      if (result.group) update({ group: true });
+    } catch (e) {
+      update({ error: e.message || "Could not decide. Try again." });
+    } finally {
+      setDeciding("");
+    }
+  }
+  async function selectDevice(kind, id) {
+    if (deviceBusy) return;
+    setDeviceBusy(true);
+    setDeviceWarning("");
+    const version = generation.current;
+    const wasOff = trackOf(kind) && !active(kind);
+    try {
+      if ((await acquire(kind, id)) && wasOff) {
+        trackOf(kind).enabled = false;
+        if (kind === "video" && rawCamera.current)
+          rawCamera.current.enabled = false;
+        updatePreview();
+      }
+    } catch (e) {
+      setDeviceWarning(
+        e.message || "Device unavailable. Try a different device.",
+      );
+    } finally {
+      if (version === generation.current) setDeviceBusy(false);
+    }
+  }
+  async function selectEffect(value) {
+    if (deviceBusy) return;
+    if (!rawCamera.current || rawCamera.current.readyState !== "live") {
+      setEffect(value);
+      return;
+    }
+    const version = generation.current,
+      raw = rawCamera.current,
+      previous = trackOf("video"),
+      wasOn = active("video");
+    setDeviceBusy(true);
+    setDeviceWarning("");
+    try {
+      const processed = await effectTrack(raw, value);
+      if (version !== generation.current) {
+        processed.stop();
+        return;
+      }
+      media.current.removeTrack(previous);
+      if (previous !== raw) previous.stop();
+      effectCleanup.current?.();
+      effectCleanup.current = processed.stop;
+      processed.track.enabled = wasOn;
+      raw.enabled = wasOn;
+      media.current.addTrack(processed.track);
+      setEffect(value);
+      updatePreview();
+    } catch (e) {
+      setDeviceWarning(e.message || "Effect is unavailable.");
+    } finally {
+      if (version === generation.current) setDeviceBusy(false);
+    }
+  }
+  async function toggle(kind, inCall = false) {
+    if (deviceBusy) return;
+    const track = trackOf(kind),
+      enabled = active(kind);
+    if (track?.readyState === "live") {
+      track.enabled = !enabled;
+      if (kind === "video" && rawCamera.current)
+        rawCamera.current.enabled = !enabled;
+      updatePreview();
+      return;
+    }
+    setDeviceBusy(true);
+    setDeviceWarning("");
+    const version = generation.current;
+    try {
+      if ((await acquire(kind, choices[kind])) && inCall)
+        session.current?.refreshMedia();
+    } catch (error) {
+      const msg =
+        (kind === "audio" ? "Microphone" : "Camera") +
+        " unavailable. Check browser permissions and try again.";
+      if (inCall) update({ warning: msg });
+      else setDeviceWarning(msg);
+    } finally {
+      if (version === generation.current) setDeviceBusy(false);
+    }
+  }
+  useEffect(() => {
+    if (preview && previewVideo.current)
+      previewVideo.current.srcObject = media.current;
+  }, [preview]);
+  useEffect(() => {
+    if (!preview || !active("audio")) {
+      setMicLevel(0);
+      return;
+    }
+    let ctx, meter, interval;
+    try {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const input = ctx.createMediaStreamSource(
+        new MediaStream([trackOf("audio")]),
+      );
+      meter = ctx.createAnalyser();
+      meter.fftSize = 256;
+      input.connect(meter);
+      const data = new Uint8Array(meter.frequencyBinCount);
+      interval = setInterval(() => {
+        meter.getByteFrequencyData(data);
+        setMicLevel(
+          Math.min(
+            100,
+            Math.round((data.reduce((a, b) => a + b, 0) / data.length) * 2),
+          ),
+        );
+      }, 100);
+    } catch {
+      setMicLevel(0);
+    }
+    return () => {
+      clearInterval(interval);
+      ctx?.close().catch(() => {});
+    };
+  }, [preview, choices.audio, active("audio")]);
   function finish(done) {
     stop();
     update({ done, auth: null });
@@ -110,55 +457,52 @@ function App() {
             group: state.group,
             name,
             invite: invite || undefined,
+            wait: true,
           });
-      sessionStorage.setItem(credentials.invite, credentials.key);
-      window.history.replaceState(null, "", "#" + credentials.invite);
-      const stream = (media.current = new MediaStream()),
-        missing = [];
-      for (const kind of mode === "Video"
-        ? ["audio", "video"]
-        : mode === "Audio"
-          ? ["audio"]
-          : []) {
-        try {
-          const device = await navigator.mediaDevices.getUserMedia({
-            [kind]: true,
-          });
-          const track = device.getTracks()[0];
-          stream.addTrack(track);
-          track.onended = () =>
-            update({ warning: "Device disconnected. Reload to retry." });
-        } catch {
-          missing.push(kind === "audio" ? "Microphone" : "Camera");
-        }
+      if (credentials.pending) {
+        setWaiting(credentials);
+        update({ busy: false });
+        return;
       }
-      update({
-        auth: credentials,
-        busy: false,
-        warning: missing.length
-          ? missing.join(" + ") +
-            " unavailable. Check permissions and reload to retry. Chat still works."
-          : "",
-      });
+      completeJoin(credentials);
     } catch (e) {
       update({ busy: false, error: e.message });
     }
   }
   function control(kind, On, Off, label) {
-    const track = media.current.getTracks().find((t) => t.kind === kind);
-    const enabled = track?.enabled && track.readyState === "live";
+    const enabled = active(kind);
     return (
       <button
-        aria-pressed={!!enabled}
-        disabled={!track || track.readyState === "ended"}
-        onClick={() => {
-          track.enabled = !enabled;
-          update({});
-        }}
+        type="button"
+        aria-pressed={enabled}
+        disabled={deviceBusy}
+        onClick={() => toggle(kind, true)}
       >
         {enabled ? <On /> : <Off />}
         {label} {enabled ? "on" : "off"}
       </button>
+    );
+  }
+  function deviceSelect(kind, label) {
+    return (
+      <label className="deviceChoice">
+        {label}
+        <select
+          aria-label={label}
+          value={choices[kind]}
+          disabled={deviceBusy || busy || !!waiting}
+          onChange={(e) => selectDevice(kind, e.target.value)}
+        >
+          <option value="">System default</option>
+          {devices
+            .filter((d) => d.kind === kind + "input" && d.deviceId)
+            .map((d, i) => (
+              <option key={d.deviceId} value={d.deviceId}>
+                {d.label || label + " " + (i + 1)}
+              </option>
+            ))}
+        </select>
+      </label>
     );
   }
   async function copy() {
@@ -246,7 +590,8 @@ function App() {
         <h2 id="guide">How it works</h2>
         <ol>
           <li>
-            Choose video, audio or chat. Allow only the devices you want to use.
+            Choose video or audio, preview your devices, then create or join the
+            room.
           </li>
           <li>
             Copy the invite and send it privately. Private rooms seat two. Group
@@ -308,64 +653,194 @@ function App() {
                       : "Start a call"}
                 </h2>
                 {error && <p role="alert">{error}</p>}
-                <form onSubmit={enter}>
-                  {!invite && (
-                    <label className="groupOption">
-                      <input
-                        type="checkbox"
-                        checked={!!state.group}
-                        onChange={(e) => update({ group: e.target.checked })}
-                      />
-                      Group call · up to 20
-                    </label>
-                  )}
-                  {!resume && (
-                    <label>
-                      Your name
-                      <div className="name">
-                        <UserRound />
-                        <input
-                          required
-                          maxLength="32"
-                          placeholder="Enter your name"
-                          value={name}
-                          onChange={(e) => update({ name: e.target.value })}
-                        />
-                      </div>
-                    </label>
-                  )}
-                  <div className="modes">
-                    {["Video", "Audio"].map((m) => (
+                {preview ? (
+                  <div className="previewPanel">
+                    <div className="previewHeading">
+                      <span className="previewTag">PRE-JOIN CHECK</span>
                       <button
-                        key={m}
                         type="button"
-                        aria-pressed={mode === m}
-                        onClick={() => update({ mode: m })}
+                        onClick={cancelPreview}
+                        aria-label="Cancel preview"
+                        disabled={busy}
                       >
-                        {m === "Video" ? <Video /> : <Mic />}
-                        {m}
+                        <X />
                       </button>
-                    ))}
+                    </div>
+                    <div className="previewFrame">
+                      <video
+                        ref={previewVideo}
+                        aria-label="Camera preview"
+                        muted
+                        autoPlay
+                        playsInline
+                        className={
+                          active("video")
+                            ? "previewFeed"
+                            : "previewFeed hiddenFeed"
+                        }
+                      />
+                      {!active("video") && (
+                        <div className="previewPlaceholder">
+                          <UserRound />
+                          <span>Camera is off</span>
+                        </div>
+                      )}
+                      <div className="previewBadge">
+                        {deviceBusy
+                          ? "Checking devices…"
+                          : "Only you can see this"}
+                      </div>
+                    </div>
+                    <div className="previewControls">
+                      <button
+                        type="button"
+                        disabled={deviceBusy || busy || !!waiting}
+                        aria-pressed={active("audio")}
+                        onClick={() => toggle("audio")}
+                      >
+                        {active("audio") ? <Mic /> : <MicOff />} Mic{" "}
+                        {active("audio") ? "on" : "off"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deviceBusy || busy || !!waiting}
+                        aria-pressed={active("video")}
+                        onClick={() => toggle("video")}
+                      >
+                        {active("video") ? <Video /> : <VideoOff />} Camera{" "}
+                        {active("video") ? "on" : "off"}
+                      </button>
+                    </div>
+                    <div className="micMeter" aria-label="Microphone activity">
+                      <span>Mic level</span>
+                      <div>
+                        <i style={{ width: micLevel + "%" }} />
+                      </div>
+                    </div>
+                    <div className="deviceGrid">
+                      {deviceSelect("video", "Camera device")}
+                      {deviceSelect("audio", "Microphone device")}
+                    </div>
+                    <label className="deviceChoice">
+                      Video effect
+                      <select
+                        aria-label="Video effect"
+                        value={effect}
+                        disabled={deviceBusy || busy || !!waiting}
+                        onChange={(e) => selectEffect(e.target.value)}
+                      >
+                        {videoEffects.map(([value, label]) => (
+                          <option key={value} value={value}>
+                            {label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {effect === "portrait" && (
+                      <p className="hint">
+                        Soft focus and vignette on the full frame. Not
+                        background segmentation.
+                      </p>
+                    )}
+                    {deviceWarning && <p role="alert">{deviceWarning}</p>}
+                    {waiting ? (
+                      <div className="waitingAdmission" role="status">
+                        <span className="waitingPulse" />{" "}
+                        <div>
+                          <strong>Waiting for host approval</strong>
+                          <small>
+                            The two-person call is full. You will join only if
+                            the host accepts.
+                          </small>
+                        </div>
+                        <button type="button" onClick={cancelPreview}>
+                          Cancel request
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="previewActions">
+                        <button
+                          type="button"
+                          disabled={busy}
+                          onClick={cancelPreview}
+                        >
+                          Back
+                        </button>
+                        <button
+                          className="primary"
+                          type="button"
+                          disabled={deviceBusy || busy}
+                          onClick={enter}
+                        >
+                          {busy
+                            ? "Joining…"
+                            : resume
+                              ? "Rejoin room"
+                              : invite
+                                ? "Join room"
+                                : "Create room"}
+                          <ArrowRight />
+                        </button>
+                      </div>
+                    )}
+                    <p className="hint">
+                      Your devices stay on this screen until you join. No
+                      recording.
+                    </p>
                   </div>
-                  <p className="hint">
-                    {mode === "Video"
-                      ? "Camera and microphone"
-                      : mode === "Audio"
-                        ? "Microphone only"
-                        : "No device access"}{" "}
-                    · No recording
-                  </p>
-                  <button className="primary" disabled={busy}>
-                    {busy
-                      ? "Joining…"
-                      : resume
-                        ? "Rejoin room"
-                        : invite
-                          ? "Join room"
-                          : "Create room"}{" "}
-                    <ArrowRight />
-                  </button>
-                </form>
+                ) : (
+                  <form onSubmit={beginPreview}>
+                    {!invite && (
+                      <label className="groupOption">
+                        <input
+                          type="checkbox"
+                          checked={!!state.group}
+                          onChange={(e) => update({ group: e.target.checked })}
+                        />
+                        Group call · up to 20
+                      </label>
+                    )}
+                    {!resume && (
+                      <label>
+                        Your name
+                        <div className="name">
+                          <UserRound />
+                          <input
+                            required
+                            maxLength="32"
+                            placeholder="Enter your name"
+                            value={name}
+                            onChange={(e) => update({ name: e.target.value })}
+                          />
+                        </div>
+                      </label>
+                    )}
+                    <div className="modes">
+                      {["Video", "Audio"].map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          aria-pressed={mode === m}
+                          onClick={() => update({ mode: m })}
+                        >
+                          {m === "Video" ? <Video /> : <Mic />}
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="hint">
+                      {mode === "Video"
+                        ? "Camera and microphone"
+                        : mode === "Audio"
+                          ? "Microphone only"
+                          : "No device access"}{" "}
+                      · No recording
+                    </p>
+                    <button className="primary" disabled={busy}>
+                      Preview devices <ArrowRight />
+                    </button>
+                  </form>
+                )}
                 <div className="privacy">
                   <ShieldCheck /> Chat saved for up to 24 hours
                 </div>
@@ -427,6 +902,40 @@ function App() {
               <video aria-label="You" ref={local} muted autoPlay playsInline />
             </div>
             {warning && <p role="alert">{warning}</p>}
+            {role === "host" && joinRequests.length > 0 && (
+              <section className="admissions" aria-label="Join requests">
+                <h3>
+                  Join requests <span>{joinRequests.length}</span>
+                </h3>
+                {joinRequests.map((request) => (
+                  <div className="admissionRow" key={request.id}>
+                    <div>
+                      <strong>{request.name}</strong>
+                      <small>
+                        Wants to join. Accept to allow a group call.
+                      </small>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={"Decline " + request.name}
+                      disabled={!!deciding}
+                      onClick={() => decide(request.id, "decline")}
+                    >
+                      Decline
+                    </button>
+                    <button
+                      className="primary"
+                      type="button"
+                      aria-label={"Accept " + request.name}
+                      disabled={!!deciding}
+                      onClick={() => decide(request.id, "accept")}
+                    >
+                      Accept
+                    </button>
+                  </div>
+                ))}
+              </section>
+            )}
             <nav>
               {control("audio", Mic, MicOff, "Mic")}
               {control("video", Video, VideoOff, "Camera")}

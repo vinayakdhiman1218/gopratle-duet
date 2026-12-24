@@ -11,12 +11,13 @@ export async function post(path, body) {
   return data;
 }
 export function connect(auth, stream, update, append, close) {
+  const mediaAuth = () => ({
+    ...auth,
+    chatOnly: stream.getTracks().length === 0,
+    camera: stream.getVideoTracks().some((t) => t.readyState === "live"),
+  });
   const s = io({
-    auth: {
-      ...auth,
-      chatOnly: stream.getTracks().length === 0,
-      camera: stream.getVideoTracks().length > 0,
-    },
+    auth: mediaAuth(),
     transports: ["websocket"],
   });
   let config;
@@ -211,6 +212,13 @@ export function connect(auth, stream, update, append, close) {
   }
   return {
     socket: s,
+    refreshMedia() {
+      if (disposed) return;
+      s.auth = mediaAuth();
+      reset();
+      update({ tiles: [], online: false, status: "Reconnecting…", peer: "" });
+      s.disconnect().connect();
+    },
     stop() {
       disposed = true;
       s.removeAllListeners();
