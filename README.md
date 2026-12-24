@@ -1,78 +1,200 @@
+<div align="center">
+
 # Duet
 
-One link for a private call or a group of up to 20, with video, audio and persistent chat. Built with Codex assistance for the GoPratle take-home.
+### A little closer.
 
-[Watch the cinematic trailer](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Trailer.mp4) · [Earlier quick tour · 44s](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-QuickTour.mp4) · [Updated narrated walkthrough · 5:39](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/main/Duet-Walkthrough.mp4) · [Timed walkthrough notes](Walkthrough.md)
+Real-time video and audio calls, private invitations, and in-meeting chat.<br />
+No sign-up needed. Join from a modern browser.
 
-Select **Group call** before creating a room to invite up to 19 guests. Leave it unchecked for the original two-person flow. If a third person requests access to a full private call, they wait for the authenticated host to accept or decline. Acceptance atomically assigns an additional seat and upgrades the call to a group; later guests require approval too. Seats stay reserved until the room ends or expires, even after someone leaves. Use the same tab to rejoin.
+**[Launch Duet ↗](https://duet-bay.vercel.app/)** · [Product walkthrough](#watch-duet) · [Run locally](#run-locally) · [Architecture](#architecture)
 
-Before joining, choose Video or Audio and select **Join meeting**. Camera/microphone capture starts only after that action. Select devices, mute/unmute, and optionally apply camera effects. Soft portrait is full-frame soft focus and vignette, not a background segmentation model. Supported browsers send the processed canvas track; the effects use Canvas 2D pixel transforms instead of browser-specific Canvas filter support. No media is uploaded to an effects service. Audio-only callers can enable a camera during the call, triggering fresh peer negotiation. Cancel/leave stops local tracks. During a call, Share screen requests the browser’s built-in screen picker; the display video replaces the camera until sharing stops, while microphone audio continues. When the browser returns an authorized display/tab audio track, it is mixed with the microphone into one outgoing WebRTC track. Shared audio is independently muteable and stops with screen sharing. If no audio is returned, the UI explains the limitation. Use a Chrome/Edge tab with Share tab audio selected where available. Screen capture is supported only where the browser exposes getDisplayMedia (some mobile browsers do not). Quick emoji reactions are delivered to authenticated participants, rate-limited, and not stored in chat history.
+</div>
 
-![20-seat test with four test cameras and sixteen chat sessions](docs/group.jpg)
+[![Duet's glass-interface lobby](docs/hero.jpg)](https://duet-bay.vercel.app/)
 
-The revised 5:39 narrated walkthrough uses the original accurate narration, omitting outdated sections and replacing them with current captioned demonstrations. Feature visuals use isolated Chromium sessions with test media. The live public deployment was tested separately. The revised trailer preserves the original 28-second soundtrack and uses actual app captures with stock test camera inputs, not real meeting participants.
+## Watch Duet
 
-![Earlier Duet call with two stock test camera feeds](docs/call.jpg)
+| Launch film · 28 seconds | Technical walkthrough · 5:39 |
+| :---: | :---: |
+| [![Watch the Duet launch trailer](docs/trailer-preview.jpg)](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/a48b92fa90ba7f2f6dc3eda1a89cfc5245d7bd90/Duet-Trailer.mp4) | [![Watch the narrated Duet demo](docs/walkthrough-preview.jpg)](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/a48b92fa90ba7f2f6dc3eda1a89cfc5245d7bd90/Duet-Walkthrough.mp4) |
+| [Play / download MP4](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/a48b92fa90ba7f2f6dc3eda1a89cfc5245d7bd90/Duet-Trailer.mp4) | [Play / download MP4](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/a48b92fa90ba7f2f6dc3eda1a89cfc5245d7bd90/Duet-Walkthrough.mp4) · [Timed chapters](Walkthrough.md) |
 
-The stock camera imagery originates from the previous Duet walkthrough's [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/) test footage. The people depicted are not Duet participants or endorsers. The app does not record calls. The earlier quick tour and group still are archival product visuals.
+The walkthrough demonstrates the application, implementation decisions, connection recovery, and future extensions. It uses isolated test sessions and stock camera footage, not recordings of real meetings.
 
-Duet starts with a random local wallpaper and switches to a different scene every 18 seconds while visible. Reduced motion skips the crossfade. Photos from Unsplash — [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b).
+## Overview
+
+Duet is a browser-based communication experience designed around a reliable one-to-one call. A shareable invitation opens the room without registration; the host can admit additional people when needed. The application combines a responsive glass-inspired interface, direct WebRTC media, and a MongoDB-backed meeting and chat layer.
+
+### Features
+
+| Feature | Experience |
+| --- | --- |
+| Private rooms | Create a room, copy an invitation, and join as a guest. |
+| Device preview | Preview camera and microphone, choose devices, mute, or apply camera effects before joining. |
+| Audio and video | Start with audio or video, toggle either during a meeting, and leave or end the call. |
+| Host controls | Approve or decline additional guests; upgrade a private room into a group. |
+| Group meetings | Up to 20 reserved seats; performance depends on devices and network. |
+| Screen sharing | Present a screen or tab; independently control microphone and shared audio where supported. |
+| Reactions | Send live emoji reactions without interrupting the conversation. |
+| Meeting chat | Messages saved in MongoDB and restored when a participant rejoins. |
+| Connection recovery | Reconnect, reauthenticate, retry peer negotiation, and handle device permission failures. |
+| Responsive design | Mobile-friendly layout, device-aware controls, and reduced-motion support. |
+
+## Try it in two minutes
+
+1. Open **[duet-bay.vercel.app](https://duet-bay.vercel.app/)** and enter a display name.
+2. Pick **Video** or **Audio**, then choose **Join meeting**. Preview your devices and continue to create a room.
+3. Copy the invitation and open it on a second browser profile or device. Enter a name and join.
+4. Try microphone/camera controls, send a message, and share a screen. A third visitor to a private two-person room waits for the host's decision.
+5. Leave and rejoin from the same tab, or use **End for all** as the host to close the meeting.
+
+> **Screen audio:** Chrome/Edge can share tab audio when the browser offers that option. Choose a tab and enable its audio checkbox. If the browser does not return an audio track, Duet continues with video-only screen sharing. Actual capture features vary by browser and OS.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    A[Browser A<br/>React UI] <-->|WebRTC audio/video| B[Browser B<br/>React UI]
+    A <-->|HTTPS API + WSS| S[Node.js / Express<br/>Socket.IO signaling]
+    B <-->|HTTPS API + WSS| S
+    S <-->|Meeting state + chat| D[(MongoDB Atlas)]
+```
+
+| Layer | Technology | Responsibility |
+| --- | --- | --- |
+| Client | React, CSS, esbuild | Lobby, meeting interface, device preview and controls |
+| Media | WebRTC, Canvas 2D, Web Audio | Peer audio/video, camera effects and screen-audio mixing |
+| Real-time signaling | Socket.IO | Offers, answers, ICE candidates, presence, chats and reactions |
+| Server | Node.js, Express | Room APIs, seat assignment, host authorization, validation and rate limits |
+| Data | MongoDB | Meetings, embedded participant records, pending admissions and chat history |
+| Hosting | Vercel + MongoDB Atlas | Public HTTPS deployment and persistent database |
+
+**Design decisions:** WebRTC carries media directly between peers where possible; Socket.IO coordinates signaling, not video storage. MongoDB conditional updates assign seats atomically to avoid concurrent joins claiming the same seat. The server authenticates a participant using a private session key, separate from the shareable invitation. Stored keys and invitations are represented by hashes.
+
+<details>
+<summary><strong>Room lifecycle, APIs and data model</strong></summary>
+
+### HTTP endpoints
+
+| Method and path | Purpose |
+| --- | --- |
+| `GET /health` | Check the service and MongoDB connectivity |
+| `POST /api/rooms` | Create or join a room; optionally request admission |
+| `POST /api/admissions` | List, approve or decline pending requests (host only) |
+| `POST /api/admission-status` | Check or cancel a guest's own request |
+| `POST /api/history` | Retrieve the latest 100 messages for an authorized participant |
+
+### Storage
+
+- `meetings`: invitation digest, group flag, host and guest records, admission requests, status and expiry.
+- `messages`: meeting digest, sender role, display name, text, timestamp and expiry.
+- Meetings expire 24 hours after creation; MongoDB TTL indexes remove expired records asynchronously. Ending a meeting immediately blocks subsequent access. Pending requests expire after five minutes.
+- A seat stays reserved when someone leaves. The same tab can rejoin using its session key; if it is lost, create another room.
+
+### Real-time events
+
+`ready`, `peer`, `signal` and `retry` establish or renew peer negotiation. Each pairing receives an epoch so obsolete signals are ignored. `chat` persists a message before acknowledgment and broadcasts `message`. Reactions are ephemeral. `end` is host-only and `closed` terminates the meeting interface.
+
+</details>
 
 ## Run locally
 
-Use Node 24 LTS or 26, npm and a modern WebRTC browser. Run from the project root.
+**Requirements:** Node.js 24 LTS (or 26), npm, and a modern WebRTC-capable browser.
 
-```sh
+```bash
+git clone https://github.com/vinayakdhiman1218/gopratle-duet.git
+cd gopratle-duet
 npm ci
 npm run local
 ```
 
-Open http://localhost:3000. First launch downloads a real MongoDB binary via mongodb-memory-server-core. It listens on loopback and keeps its database under ignored .data between launches. Stop with Ctrl+C. Rebuild after client edits with npm run build and refresh.
+Open **http://localhost:3000**. The first run downloads a real MongoDB binary through `mongodb-memory-server-core`; local data persists in the ignored `.data/` directory. No Atlas account is required for this mode. Rebuild the client after changes with `npm run build`.
 
-## Test
+### Connect your own MongoDB
 
-```sh
+Copy `.env.example` to `.env`, configure the following variables, then run `npm run build` and `npm start`.
+
+| Variable | Purpose |
+| --- | --- |
+| `MONGODB_URI` | Dedicated database connection URI, kept on the server |
+| `PUBLIC_ORIGIN` | Exact application origin, e.g. `http://localhost:3000` or your HTTPS domain |
+| `PORT` | Local server port (defaults to `3000`; hosting provider manages it in production) |
+| `TURN_URL`, `TURN_SECRET` | Optional compatible TURN relay configuration for restrictive networks |
+
+Never commit real credentials or private invitation/session keys.
+
+## Deployment
+
+**Live application: [https://duet-bay.vercel.app/](https://duet-bay.vercel.app/)**
+
+The production application uses Vercel for the web interface and WebSocket-capable Node HTTP service, with MongoDB Atlas for database persistence. The MongoDB URI is stored as a production environment secret. The application uses the same origin for HTTP APIs and Socket.IO connections.
+
+For your own deployment:
+
+1. Import the GitHub repository into Vercel as a Node/Express project, with the project root as the root directory.
+2. Install dependencies and build the frontend with `npm ci` and `npm run build`.
+3. Configure `MONGODB_URI` and `PUBLIC_ORIGIN` as environment variables in the project; set the exact public HTTPS origin. Keep database access restricted and use a dedicated database user.
+4. Deploy and check `/health`, then run a two-device meeting test.
+
+The same server can also run as a single persistent Node service supporting WebSockets. See [`render.yaml`](render.yaml) for an alternative deployment configuration. Vercel Web Analytics measures public lobby views only; room/invitation details are excluded.
+
+## Testing
+
+```bash
 npx playwright install chromium --only-shell
 npm test
 ```
 
-The test harness accepts CHROMIUM_PATH for a custom Chromium executable. Only for isolated test browsers where multicast DNS is unavailable, DUET_LOCAL_ICE=1 allows local ICE candidates. These flags do not apply to the app.
+The automated suite uses a disposable MongoDB instance and isolated Chromium contexts with synthetic camera and microphone inputs. It verifies concurrent guest claims, authorization, actual decoded bidirectional video, remote audio tracks, device controls, host approvals, screen sharing and shared-audio behavior, reactions, chat persistence, reconnects, leave/end and denied permissions. Group capacity coverage uses four active camera browsers and 16 chat clients, not 20 simultaneous video feeds.
 
-Allow port 3499 and network access for first-time downloads. Tests use a disposable MongoDB instance. They race guest claims, reject unauthorized history, use independent Chromium contexts, check invitation copying, remote decoded video and audio tracks, toggle local tracks, verify pre-join effects and cancellation, decline a third attendee, approve a group upgrade, enable camera in an audio call, verify synthetic display sharing and camera restore, deliver ephemeral reactions, reload chat, interrupt the WebSocket, leave, rejoin, end and simulate denied devices. Group coverage verifies all twelve incoming streams in four independent contexts, checks rejoin and host termination, then adds 16 authenticated chat sockets alongside the four browsers, verifies group chat and mobile layout and rejects seat 21.
+Use `CHROMIUM_PATH` only if a custom Chromium executable is necessary. `DUET_LOCAL_ICE=1` is an optional test-only flag for isolated environments without normal local ICE discovery.
 
-For a manual smoke test use two different browser profiles or devices with headphones. Create a video room, copy the link and join in the second profile. Verify speech and motion both ways. Mute and disable camera, then restore each. Send chat both ways. Try a third profile. Reload the guest in the same tab and rejoin. Briefly drop Wi-Fi, reconnect and verify video returns. Leave as guest, rejoin, then end as host and try the old link. Repeat with Audio, Chat and denied permissions. For public release repeat across Wi-Fi and cellular, including a relay-only test with a configured TURN service. Local tests cannot establish public reachability or audible quality.
+For a manual review, open the live application on two separate profiles or devices with headphones; validate audio/video both directions, reconnect, denied permissions, and end-room invalidation. Cross-network testing with Wi-Fi and cellular is recommended before production use.
 
-## Deploy one Node web service
+## Privacy and operational limits
 
-1. Create a dedicated free Atlas deployment in a separate project. Grant a new database user readWrite only on gopratle_duet. Restrict Atlas network access to hosting egress ranges. Keep the SRV URI in the service secret store.
-2. Connect this repository to a free Render web service with WebSocket support. Use Node 24, build command `npm ci --include=dev && npm run build`, start command `npm start`, health path `/health`. Set MONGODB_URI as a secret. By default the server uses RENDER_EXTERNAL_URL. Set PUBLIC_ORIGIN for a custom domain (exact HTTPS origin without a trailing slash). The platform supplies PORT. Use a single instance behind HTTPS termination. The browser uses WSS on that origin. A sleeping instance can delay first load.
-3. For restrictive NATs configure TURN_URL and TURN_SECRET for a compatible TURN REST relay. The static secret stays on the server. Authenticated clients receive derived credentials expiring with the room. Without these settings only direct ICE with Google STUN is available. Check relay capacity and abuse controls before public use.
-4. Verify /health, then complete the smoke test above. Never commit .env or paste connection strings in issues.
+- Media is not recorded by the application. Chat is server-readable and is **not** end-to-end encrypted. Keep invitations private.
+- Camera and microphone capture require browser permission; camera effects are rendered on-device. Soft portrait applies full-frame soft focus, not subject segmentation.
+- Direct peer connections can fail behind restrictive NATs. TURN support exists, but an operational relay and real cross-network coverage have not been verified.
+- The current group implementation uses a WebRTC mesh. Twenty active camera streams have not been load-tested. A selective forwarding unit (SFU) would reduce per-participant upload load for larger calls.
+- The Hobby deployment has finite function duration. Reconnect is implemented, but robust multi-instance signaling requires shared presence, connection routing and distributed rate limits.
 
-## Live deployment
+## Future improvements
 
-[Duet on Vercel](https://duet-bay.vercel.app). Vercel production embeds the public frontend and WebSocket-compatible Node HTTP server; MongoDB URI is a production secret. Hobby functions can terminate after their duration limit, and cross-instance presence/signaling still needs a shared adapter for robust scaling. Direct ICE may not connect on restrictive networks without a TURN relay. Vercel Web Analytics is limited to public lobby views and excludes room links and query strings.
+| Extension | Proposed design |
+| --- | --- |
+| AI transcription and summaries | Explicit participant consent, asynchronous transcription jobs, restricted access, and user deletion controls. |
+| Temporary recordings | Opt-in encrypted object storage, time-limited access, lifecycle expiry, and deletion verification. |
+| Contact-detail sharing warnings | Disclosed, opt-in client-side checks before sending messages; avoid scanning calls or retaining matched text. |
+| Production-scale media | TURN relay, SFU for larger group calls, shared signaling state, and connection-quality monitoring. |
 
-## Design and API
+## Project structure
 
-React → same-origin Express and Socket.IO → MongoDB. Browsers exchange media over WebRTC. The signaling process routes offers, answers and candidates only within an authenticated meeting. Existing users offer to each newcomer. Each pair gets a dedicated connection and targeted signals. In group mode, Chat uses no media connections. Audio and video participants use a mesh. Each video sender requests a 320-pixel width target, 12 fps and 180 kbps per remote peer, subject to browser support. With 20 cameras that can mean 190 peer connections in total and 19 outgoing video copies per person. Performance depends on device and network. Twenty simultaneous cameras have not been load tested. Use a selective forwarding unit (SFU) for sustained large video calls. Each pairing has a fresh epoch to reject stale signals. Disconnect resets the peer connection. Socket.IO reconnects and reauthenticates. Manual retry requests fresh negotiation.
+```text
+app.jsx           React lobby and meeting interface
+GlassSelect.jsx   Custom device controls
+call.js           WebRTC peer connections and negotiation
+media.js          Camera effects and screen/microphone audio mixing
+server.js         Express APIs, MongoDB, Socket.IO, and room authorization
+public/           Static assets, styles and client entry point
+test.js           Automated integration and browser tests
+docs/             Product imagery
+Walkthrough.md    Narrated video chapter guide
+```
 
-| JSON POST | Request | Result |
-| --- | --- | --- |
-| /api/rooms | name, optional group boolean | 201 with invite and host key |
-| /api/rooms | name, invite, optional wait | 200 with invite and guest key; 202 pending request with private key when approval is required; 409 for full or inactive |
-| /api/admissions | host invite/key, optional requestId/decision | List pending requests or accept/decline; host only |
-| /api/admission-status | invite, requestId, private key | Request status; optional cancellation |
-| /api/history | invite, key | last 100 messages oldest first, 403 without membership |
+<details>
+<summary>Media credits and project context</summary>
 
-Socket auth uses invite and key. ready supplies role and ICE configuration. peer starts pairing. signal relays negotiation. retry requests a new epoch. chat is acknowledged after insert and delivered as message. end is restricted to the host. closed terminates the UI.
+Built with Codex assistance for a technical product assignment. Product demonstration cameras use stock footage: [host](https://www.pexels.com/video/man-looking-at-the-camera-while-talking-8048255/) and [guest](https://www.pexels.com/video/a-woman-talking-and-waving-while-looking-at-a-camera-8135571/). Wallpapers: [lake](https://images.unsplash.com/photo-1470770841072-f978cf4d019e), [coast](https://images.unsplash.com/photo-1473116763249-2faaef81ccda), [mountains](https://images.unsplash.com/photo-1464822759023-fed622ff2c3b). Depicted individuals are not Duet participants or endorsers.
 
-Meeting documents use the invitation digest as ID, embed a group flag, host and up to 19 guests (name, key digest, join time), ended and expires. A single conditional update claims each available seat. Pending admissions store only the private key digest, expire for decisions after five minutes, and require an authenticated host decision; an approved seat is assigned atomically. Messages reference the meeting digest and store sender role, display name, text, time and expiry. Access expires 24 hours after creation. Mongo TTL cleanup is asynchronous. Ending immediately blocks subsequent access. Chat is server-readable and not end-to-end encrypted. Treat links as private. Direct peers can learn each other's network addresses. Browser permission and a secure context are needed for capture.
+</details>
 
-Seats stay reserved after leave. Reload the same tab to rejoin. Losing tab storage loses the seat, so create a fresh meeting if needed. No accounts, identity verification, recording, AI or content monitoring. HTTP rate limits and socket event caps are local to one process. Production hardening should add edge connection throttling, shared presence, atomic session ownership and a shared Socket.IO adapter before adding replicas.
+---
 
-## Optional extensions
+<div align="center">
 
-- Require explicit, revocable agreement from all participants before routing media to a transcription service. Queue transcripts and summaries by meeting, restrict access and give users deletion controls.
-- Keep opt-in recordings encrypted in private object storage with short-lived signed reads, lifecycle expiry, deletion verification and alerts on failed cleanup. Apply retention to derivatives and backups.
-- Start with disclosed, opt-in on-device contact-pattern warnings before sending. Explain the match, allow corrections and avoid storing matched text or scanning private calls. Review false positives before any enforcement.
+**Duet · A little closer.**<br />
+[Open the application](https://duet-bay.vercel.app/) · [View walkthrough](https://raw.githubusercontent.com/vinayakdhiman1218/gopratle-duet/a48b92fa90ba7f2f6dc3eda1a89cfc5245d7bd90/Duet-Walkthrough.mp4)
+
+</div>
