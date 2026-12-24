@@ -36,7 +36,7 @@ const app = express(),
 const origin = local ? "http://localhost:" + (env.PORT || 3000) : publicOrigin;
 const io = new Server(server, {
   maxHttpBufferSize: 32768,
-  allowRequest: (req, cb) => cb(null, req.headers.origin === origin),
+  allowRequest: (req, cb) => {\n    const requestOrigin = req.headers.origin;\n    cb(null, !requestOrigin || requestOrigin === origin);\n  },
 });
 if (env.RENDER) app.set("trust proxy", 1);
 app.use(
