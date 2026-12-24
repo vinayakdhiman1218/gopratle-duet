@@ -290,7 +290,7 @@ io.on("connection", (s) => {
 // Vercel uses the exported Express app as its HTTP function. Local and Render
 // still use the Node listener for Socket.IO and the same-origin server.
 export { app, server };
-export default app;
+export default server;
 if (!process.env.VERCEL) {
   server.listen(env.PORT || 3000, local ? "127.0.0.1" : "0.0.0.0", () =>
     console.log("Duet listening at " + origin),
